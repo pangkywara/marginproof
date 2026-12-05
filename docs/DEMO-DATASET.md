@@ -2,7 +2,31 @@
 
 Kopi Senja is a made-up coffee seller on realistic Indonesian channels. It has five planted leaks and one real-style fee change. **Every planted leak needs three or more rules to interact.** That is why random testing and a single AI prompt struggle to find them, and it is what makes the scoreboard meaningful.
 
-The files are in `data/demo_kopi_senja/`.
+The full dataset below is the backend's (`data/demo_kopi_senja/`). The web prototype runs a smaller version of it, described first.
+
+## In the web prototype
+
+The prototype's dataset is [`web/lib/engine/data.ts`](../web/lib/engine/data.ts): 12 SKUs in 9 classes, 7 promos, the B2B contract, and versioned Shopee and TikTok Shop fees. The search covers every cart up to 4 units on the shops and marketplaces (1–40 units for B2B), every code combination, both customer tiers and all three shipping zones: 51,172 carts, of which 4,846 break a rule. Every number below comes from the engine and is replayed on the sandbox checkout.
+
+| # | Leak | Channel | Smallest cart | Costliest order | Carts |
+|---|---|---|---|---|---|
+| 1 | V15 on small Shopee carts | Shopee | Drip bag 5-pack + sachet 10-pack with V15: net Rp3.219 (7.1%) | 4 × sachet 10-pack with V15: net Rp1.688 (2.8%) | 13 |
+| 2 | SENJA20 stacked with the store-wide 10% and VIP | Own store | Cold brew 250ml, STORE10 + SENJA20, VIP: net Rp627 (5.7%) | 4 × cold brew 250ml, same codes: net Rp2.507 (5.7%) | 18 |
+| 3 | Free shipping to Papua | Own store | Cold brew 1L + V60 dripper to Papua: net −Rp14.872 (−8.9%) | Drip bag 10-pack + 3 × cold brew 1L, STORE10 + SENJA20, VIP, to Papua: net −Rp124.397 (−80.7%) | 4,741 |
+| 4 | Rep discount on top of the quarterly rebate | B2B | 29 × house blend 1kg, rep 1%: net Rp253.750 (5.4%, rule 6%) | 40 × house blend 1kg, rep 5%: net Rp70.000 (1.1%) | 60 |
+| 5 | TT10 on the hand grinder | TikTok Shop | Hand grinder with TT10: net Rp25.710 (7.4%) | the same order | 14 |
+
+Leak 5 exists only under `tiktok_logistics@2026-05-18`; Fee changes shows it as the one new leak of that change. The Shopee programme fee change (`shopee_gox@2026-05-02`) creates none.
+
+The recommended fixes, each the smallest of its kind that closes its leak:
+
+1. Raise the free-shipping threshold for Papua to Rp900.000.
+2. Stop SENJA20 combining with order discounts (store-wide 10%, VIP 5%).
+3. Leave sachets out of V15.
+4. Leave grinders out of TT10.
+5. No rep discount once the quarterly rebate applies.
+
+Together they close all 5 leaks and keep all 3 golden carts (G1 a VIP buying 2 bags of Gayo beans with SENJA20; G2 a Rp245.000 order shipped to Java; G3 a Rp101.000 order on Shopee with V15). Raising the V15 minimum spend also closes leak 1, but it breaks G3, so the Fix studio flags it.
 
 ## The seller
 

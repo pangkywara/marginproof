@@ -25,12 +25,12 @@ export function formatPct(value: number, locale: "en" | "id" = "en", signed = fa
 
 /**
  * Margin maths for one order, in integer rupiah.
- * Net revenue = gross + discounts (discounts are negative). Target = floor(pct × net revenue / 100).
+ * Net revenue = gross + discounts + rebates (both negative). Target = floor(pct × net revenue / 100).
  */
 export function marginOf(steps: WaterfallStep[], targetPct: number) {
   const net_rp = steps.reduce((sum, s) => sum + s.amount_rp, 0);
   const revenue_rp = steps
-    .filter((s) => s.kind === "gross" || s.kind === "discount")
+    .filter((s) => s.kind === "gross" || s.kind === "discount" || s.kind === "rebate")
     .reduce((sum, s) => sum + s.amount_rp, 0);
   const target_rp = Math.floor((targetPct * revenue_rp) / 100);
   return {
@@ -41,3 +41,9 @@ export function marginOf(steps: WaterfallStep[], targetPct: number) {
     marginPct: (net_rp / revenue_rp) * 100,
   };
 }
+
+/** Counts in the English UI: 51,172. */
+export const formatCount = (n: number) => n.toLocaleString("en-US");
+
+/** Measured durations: 284 ms · 1.4 s. */
+export const formatMs = (ms: number) => (ms < 1000 ? `${Math.max(1, Math.round(ms))} ms` : `${(ms / 1000).toFixed(1)} s`);

@@ -10,6 +10,7 @@
 | Demo regression | pytest | `backend/tests/demo/` | Leaks 1–4 found by verify, leak 5 found by diff only, worst case within Rp1 of the answer key, golden carts kept after the fix |
 | Property | Hypothesis | `backend/tests/property/` | Invariants such as "a discount never makes gross negative" and "fee ≤ cap" |
 | Web | Next.js lint + type check | `web/` | Types generated from OpenAPI, so contract drift breaks the build |
+| Web engine | `npm test` (Node test runner) | `web/lib/**/*.test.ts` | The 5 leaks and their smallest carts, every leak replayed on the sandbox checkout, 100% agreement on edge-case carts, the checkout importing only data, fixes closing every leak with golden carts kept, what changed, promo-check suggestions, baselines, explanation tokens, whole-rupiah money |
 
 ### Unit tests to write first
 

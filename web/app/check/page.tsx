@@ -8,7 +8,11 @@ import { Explanation } from "@/components/explanation";
 import { AiIcon } from "@/components/icons";
 import { Badge, Button, copy, cx, DemoPill, Input, PageHeader, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui";
 import { formatPct, formatRp } from "@/lib/format";
-import { channelLabel, checkPromo, classLabel, promoToText, suggestFixes, understandPromo, type Promo, type PromoChannel, type Understood } from "@/lib/promo";
+import { useCheck } from "@/components/check-state";
+import { channelLabel, classLabel, promoToText, understandPromo, type Promo, type PromoChannel, type Understood } from "@/lib/promo";
+import { checkUserPromo, knownLeaksFor, suggestFixes, type PromoCheck, type Suggestion } from "@/lib/engine/promo-check";
+import { leakCopy, orderPills, waterfallSentence } from "@/lib/engine/explain-leak";
+import { formatCount } from "@/lib/format";
 import { clearPendingPrompt, peekPendingPrompt } from "@/lib/prompt-store";
 
 const examples = [
@@ -95,25 +99,31 @@ export default function CheckPage() {
     advance();
   }
 
-  const result = checkPromo(promo);
-  const fixes = suggestFixes(promo);
-  const worst = result.worst;
-  // Orders that don't get the voucher but are under the rule anyway: a pricing problem, not this promo's.
-  const underWithoutVoucher = result.results.filter((r) => !r.eligible && r.net_rp < r.target_rp);
-  const fees = worst?.steps.filter((s) => s.kind === "fee") ?? [];
-  // "the admin fee {Admin fee 8%}, the free-shipping programme {…} and the processing fee {…}"
-  const feeList = new Intl.ListFormat("en", { type: "conjunction" }).format(
-    fees.map((f) => `the ${f.label.replace(/\s[\d.]+%$/, "").toLowerCase()} {${f.label}}`),
-  );
-  const template = worst
-    ? `On ${worst.cart.label}, ${worst.discount_rp > 0 ? "your voucher takes {Your voucher}. Then " : "there is no voucher, yet "}${feeList} go to ${channelLabel[promo.channel]}, and the products cost {Product cost (HPP)}. The order ends at {net}.`
-    : "";
-  const chart = result.results.map((r) => ({
-    name: r.cart.label.replace(/ \(.*\)/, ""),
-    margin: Number(((r.net_rp / (r.cart.gross_rp - r.discount_rp)) * 100).toFixed(1)),
-    fill: !r.eligible ? chartColor.neutral : r.ok ? chartColor.primary : chartColor.loss,
+  // Every cart that can use the promo is searched on the engine; the suggestions are re-checked the same way.
+  const { model } = useCheck();
+  const key = JSON.stringify(promo);
+  const [res, setRes] = useState<{ key: string; check: PromoCheck; fixes: Suggestion[] } | null>(null);
+  useEffect(() => {
+    const t = setTimeout(() => {
+      const known = knownLeaksFor(model, promo.channel);
+      setRes({ key, check: checkUserPromo(model, promo, known), fixes: suggestFixes(model, promo, known) });
+    }, 30);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- key is the promo
+  }, [key, model]);
+  const ready = res?.key === key;
+  const result = ready ? res.check : null;
+  const fixes = ready ? res.fixes : [];
+  const safe = result?.failing === 0;
+  const worst = result?.worst ?? null;
+  const template = worst ? waterfallSentence(worst.priced.steps, promo.channel, 10, "en") : "";
+  const chart = (result?.byClass ?? []).map((c) => ({
+    name: classLabel[c.cls].replace(/^./, (x) => x.toUpperCase()),
+    margin: Number(c.worstPct.toFixed(1)),
+    fill: c.failing ? chartColor.loss : chartColor.primary,
   }));
   const shown = phase !== "idle";
+  const done = phase === "done" && !!result;
 
   return (
     <>
@@ -193,15 +203,15 @@ export default function CheckPage() {
                   </Field>
                 )}
               </div>
-              <p className="mt-3 text-[12.5px] text-muted">Assumed: you pay for the voucher (a shop voucher). Change any value and the check re-runs instantly.</p>
+              <p className="mt-3 text-[12.5px] text-muted">Read as a shop voucher you pay for: it stacks with product discounts, not with other vouchers. Change any value and the check runs again.</p>
             </div>
           </section>
 
           {/* Verdict */}
           <section className="animate-rise rounded-card border border-hairline bg-white" style={{ animationDelay: "80ms" }}>
-            {phase !== "done" ? (
+            {!done ? (
               <div className="px-5 py-10">
-                <p className="text-[15px] font-medium">{phase === "reading" ? "Reading your promo…" : `Checking ${result.results.length} kinds of orders on ${channelLabel[promo.channel]} fees…`}</p>
+                <p className="text-[15px] font-medium">{phase === "reading" ? "Reading your promo…" : `Checking every cart that can use it on ${channelLabel[promo.channel]}…`}</p>
                 <div className="mt-4 h-1 overflow-hidden rounded-full bg-wash">
                   <div
                     key={phase}
@@ -209,40 +219,40 @@ export default function CheckPage() {
                     style={{ "--fill-duration": `${phase === "reading" ? READ_MS : CHECK_MS}ms` } as React.CSSProperties}
                   />
                 </div>
-                <p className="mt-3 text-[12.5px] text-muted">The AI only reads the words. The margin maths is done by the solver.</p>
+                <p className="mt-3 text-[12.5px] text-muted">The AI only reads the words. The margin maths is done by the engine.</p>
               </div>
             ) : (
               <div className="px-5 py-5">
-                <div key={`${result.safe}-${result.failing.length}`} className="animate-settle">
+                <div key={`${safe}-${result.failing}`} className="animate-settle">
                   <div className="flex items-center justify-between gap-2">
-                    <Badge tone={result.safe ? "safe" : "loss"}>{result.safe ? "Passes your 10% rule" : "Loses money"}</Badge>
+                    <Badge tone={safe ? "safe" : "loss"}>{safe ? "Passes your 10% rule" : "Breaks your 10% rule"}</Badge>
                     <DemoPill />
                   </div>
                   <p className="mt-3 text-[22px] display">
-                    {result.safe
+                    {safe
                       ? "Every order that gets this voucher keeps your 10% margin."
-                      : `${result.failing.length} of ${result.results.length} kinds of orders break your 10% rule.`}
+                      : `${formatCount(result.failing)} of ${formatCount(result.ordersWithVoucher)} orders that get this voucher break your 10% rule.`}
                   </p>
                   <p className="mt-1 text-[13.5px] text-muted">
-                    {result.safe
-                      ? `Checked on ${channelLabel[promo.channel]} fees with your product costs.`
-                      : `Worst: ${worst!.cart.label}, ending at ${formatRp(worst!.net_rp)}.`}
+                    {safe
+                      ? `${formatCount(result.ordersWithVoucher)} carts checked on ${channelLabel[promo.channel]} fees with your product costs.`
+                      : `Costliest: ${orderPills(worst!.order, model).join(", ")}, keeping ${formatRp(worst!.priced.net_rp)}.`}
                   </p>
-                  {underWithoutVoucher.length > 0 && (
+                  {result.alreadyUnder > 0 && (
                     <p className="mt-2 rounded-[8px] bg-review-bg px-3 py-2 text-[12.5px] text-review">
-                      Not caused by this promo: {underWithoutVoucher.length} kind{underWithoutVoucher.length > 1 ? "s" : ""} of order already{" "}
-                      {underWithoutVoucher.length > 1 ? "sit" : "sits"} under 10% without the voucher ({underWithoutVoucher.map((r) => r.cart.label).join("; ")}). Check those prices in Safe prices.
+                      Not caused by this promo: {formatCount(result.alreadyUnder)} orders fall under 10% because of a leak you already have (
+                      {result.knownLeaks.map((l) => leakCopy(l).title).join("; ")}). See Losing orders.
                     </p>
                   )}
                 </div>
 
                 <div className="mt-4">
-                  <p className="mb-2 text-[12px] font-medium text-muted">Net margin per kind of order · dashed line is your 10% rule</p>
+                  <p className="mb-2 text-[12px] font-medium text-muted">Lowest net margin per product type, on orders that get the voucher · dashed line is your 10% rule</p>
                   <ChartContainer config={marginConfig} className="h-[230px]">
                     <BarChart data={chart} layout="vertical" margin={{ left: 0, right: 16, top: 0 }}>
                       <CartesianGrid horizontal={false} stroke="var(--color-hairline)" />
-                      <XAxis type="number" {...axis} domain={[-10, 40]} ticks={[-10, 0, 10, 20, 30, 40]} tickFormatter={pctTick} />
-                      <YAxis type="category" dataKey="name" {...axis} width={190} interval={0} />
+                      <XAxis type="number" {...axis} domain={[(min: number) => Math.min(-10, Math.floor(min / 10) * 10), 50]} tickFormatter={pctTick} />
+                      <YAxis type="category" dataKey="name" {...axis} width={120} interval={0} />
                       <ReferenceLine x={0} stroke="var(--color-hairline-strong)" />
                       <ReferenceLine x={10} stroke={chartColor.primary} strokeDasharray="4 4" />
                       <ChartTooltip cursor={{ fill: "var(--color-wash)" }} content={<ChartTooltipContent format={(v) => formatPct(v)} />} />
@@ -255,12 +265,11 @@ export default function CheckPage() {
                   </ChartContainer>
                   <p className="mt-1 flex flex-wrap gap-x-4 text-[12px] text-muted">
                     <span className="inline-flex items-center gap-1.5"><span className="size-2 rounded-[3px] bg-loss" />Breaks the rule</span>
-                    <span className="inline-flex items-center gap-1.5"><span className="size-2 rounded-[3px] bg-blue" />Fine</span>
-                    <span className="inline-flex items-center gap-1.5"><span className="size-2 rounded-[3px]" style={{ background: chartColor.neutral }} />Doesn&apos;t qualify for the promo</span>
+                    <span className="inline-flex items-center gap-1.5"><span className="size-2 rounded-[3px] bg-blue" />Keeps the rule</span>
                   </p>
                 </div>
 
-                {result.safe && JSON.stringify(promo) !== JSON.stringify(read.promo) && (
+                {safe && JSON.stringify(promo) !== JSON.stringify(read.promo) && (
                   <div className="mt-4 animate-settle rounded-panel border border-safe/25 bg-safe-bg/50 p-4">
                     <p className="text-[12.5px] font-medium text-safe">Your promo, adjusted to pass your 10% rule</p>
                     <p className="mt-1 text-[15px] font-medium text-ink">{promoToText(promo)}</p>
@@ -279,9 +288,9 @@ export default function CheckPage() {
                   <div className="mt-4 rounded-panel border border-hairline bg-wash/50 p-4">
                     <p className="mb-1.5 flex items-center gap-1.5 text-[12px] text-muted">
                       <AiIcon size={14} className="text-blue" />
-                      <span className="font-medium text-body">Why the worst order loses</span>· numbers from the solver
+                      <span className="font-medium text-body">Why the costliest order breaks the rule</span>· numbers from the engine
                     </p>
-                    <Explanation template={template} steps={worst.steps} targetPct={10} lang="en" className="text-[14.5px]" />
+                    <Explanation template={template} steps={worst.priced.steps} targetPct={10} lang="en" className="text-[14.5px]" />
                   </div>
                 )}
               </div>
@@ -289,10 +298,10 @@ export default function CheckPage() {
           </section>
 
           {/* Ways to make it pass */}
-          {phase === "done" && !result.safe && (
+          {done && !safe && (
             <section className="animate-rise lg:col-span-2" style={{ animationDelay: "120ms" }}>
               <p className="mb-2.5 text-[13.5px] font-medium">
-                Ways to make it pass <span className="font-normal text-muted">· each one re-checked on every kind of order</span>
+                Ways to make it pass <span className="font-normal text-muted">· each one re-checked on every cart</span>
               </p>
               <div className="grid gap-3 md:grid-cols-3">
                 {fixes.map((f) => {
@@ -310,8 +319,8 @@ export default function CheckPage() {
                       : f.kind === "exclude"
                         ? "Everything else keeps the voucher, and those cheap items stop losing money."
                         : f.value
-                          ? "Every kind of order keeps your 10% margin at this discount."
-                          : "Your cheapest carts lose money even at 5%: fees and product cost already use up the margin.";
+                          ? "Every order that gets the voucher keeps your 10% margin at this discount."
+                          : "Some carts break the rule even at 1%: fees and product cost already use up the margin.";
                   const usable = f.kind !== "pct" || f.value;
                   return (
                     <article key={f.kind} className={cx("flex flex-col rounded-card border bg-white p-4", usable ? "border-hairline" : "border-dashed border-hairline-strong bg-wash/40")}>

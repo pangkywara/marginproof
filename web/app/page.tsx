@@ -1,85 +1,66 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, LabelList, ReferenceLine, Tooltip as ChartTooltip, XAxis, YAxis } from "recharts";
-import { ArrowRight, Check, LoaderCircle, RotateCw, TrendingUp } from "lucide-react";
+import { Bar, BarChart, Cell, LabelList, Tooltip as ChartTooltip, XAxis, YAxis } from "recharts";
+import { ArrowRight, Check, LoaderCircle, RotateCw } from "lucide-react";
 import { AiIcon } from "@/components/icons";
 import { setPendingPrompt } from "@/lib/prompt-store";
-import { useCheck } from "@/components/check-state";
-import { AreaGradient, axis, pctTick, chartColor, ChartCard, ChartContainer, ChartLegend, ChartTooltipContent, grid, motion, type ChartConfig } from "@/components/chart";
-import { Button, cx, PageHeader, Segmented } from "@/components/ui";
-import { channels, channelName, feeEvents, feeTimeline } from "@/lib/mock/workspace";
-import { findings } from "@/lib/mock/findings";
-import type { ChannelId } from "@/lib/types";
-
-const feeConfig = {
-  shopee: { label: "Shopee", color: chartColor.primary },
-  tiktok: { label: "TikTok Shop", color: chartColor.secondary },
-} satisfies ChartConfig;
+import { useCheck, useHydrated } from "@/components/check-state";
+import { axis, chartColor, ChartCard, ChartContainer, ChartTooltipContent, motion, type ChartConfig } from "@/components/chart";
+import { Button, cx, PageHeader } from "@/components/ui";
+import { channelName, type ChannelId } from "@/lib/engine/data";
+import { safePriceTable } from "@/lib/engine/prices";
+import { rules } from "@/lib/mock/rules";
+import { salesChannels, seller } from "@/lib/mock/workspace";
+import { formatCount, formatMs, formatRp } from "@/lib/format";
 
 const leakConfig = { leaks: { label: "Leaks", color: chartColor.loss } } satisfies ChartConfig;
 
-type Series = "both" | "shopee" | "tiktok";
-
-function FeeChart() {
-  const [series, setSeries] = useState<Series>("both");
-  const keys = series === "both" ? (["shopee", "tiktok"] as const) : ([series] as const);
-  const first = feeTimeline[0];
-  const last = feeTimeline[feeTimeline.length - 1];
-
+/** How the last check ran, step by step, with its real numbers. */
+function HowChecked() {
+  const { run } = useCheck();
+  const hydrated = useHydrated();
+  if (!run) return null;
+  const modelled = rules.filter((r) => r.status === "modelled").length;
+  const confirmed = run.leaks.filter((l) => run.confirmed.get(l.key)?.worst.agree).length;
+  const steps = [
+    { n: 1, title: "Read your rules", value: `${modelled} of ${rules.length}`, sub: "rules turned into one model; the rest need your review" },
+    { n: 2, title: "Searched every cart", value: formatCount(run.evaluated), sub: hydrated ? `orders across 4 channels in ${formatMs(run.ms)}` : "orders across 4 channels" },
+    { n: 3, title: "Found leaks", value: String(run.leaks.length), sub: run.leaks.length ? "smallest rule combinations that break your rule" : "no order breaks your rule" },
+    { n: 4, title: "Confirmed on checkout", value: run.leaks.length ? `${confirmed} of ${run.leaks.length}` : run.agreement.agree === run.agreement.total ? "All agree" : `${formatCount(run.agreement.agree)}`, sub: `${formatCount(run.agreement.agree)} of ${formatCount(run.agreement.total)} edge-case carts agree` },
+  ];
   return (
-    <ChartCard
-      className="lg:col-span-2"
-      title="Seller fees in 2026"
-      description="Mandatory fees on a typical Rp100.000 order, as a share of the order"
-      action={
-        <Segmented
-          label="Channel"
-          value={series}
-          onChange={setSeries}
-          options={[
-            { value: "both", label: "Both" },
-            { value: "shopee", label: "Shopee" },
-            { value: "tiktok", label: "TikTok Shop" },
-          ]}
-        />
-      }
-      takeaway={`Shopee up ${(last.shopee - first.shopee).toFixed(1)} pts and TikTok Shop up ${(last.tiktok - first.tiktok).toFixed(1)} pts since December`}
-      takeawayTone="loss"
-      icon={TrendingUp}
-      sub="Every step can turn a profitable voucher into a losing one · Demo values"
-    >
-      <div className="mb-2 flex justify-end">
-        <ChartLegend config={feeConfig} keys={[...keys]} />
-      </div>
-      <ChartContainer config={feeConfig} className="h-[230px]">
-        <AreaChart data={feeTimeline} margin={{ left: 0, right: 8, top: 18 }}>
-          <defs>
-            <AreaGradient id="fill-shopee" color={chartColor.primary} />
-            <AreaGradient id="fill-tiktok" color={chartColor.secondary} />
-          </defs>
-          <CartesianGrid {...grid} />
-          <XAxis dataKey="month" {...axis} />
-          <YAxis {...axis} width={40} domain={[0, 16]} ticks={[0, 4, 8, 12, 16]} tickFormatter={pctTick} />
-          {feeEvents.map((e) => (
-            <ReferenceLine key={e.month} x={e.month} stroke="var(--color-hairline-strong)" strokeDasharray="3 3" label={{ value: e.label, position: "insideTopLeft", fontSize: 11, offset: 6, dy: -16 }} />
-          ))}
-          <ChartTooltip cursor={{ stroke: "var(--color-hairline-strong)" }} content={<ChartTooltipContent format={(v) => `${v.toFixed(1)}%`} />} />
-          {keys.map((k) => (
-            <Area key={k} dataKey={k} type="stepAfter" stroke={`var(--color-${k})`} strokeWidth={2} fill={`url(#fill-${k})`} {...motion} />
-          ))}
-        </AreaChart>
-      </ChartContainer>
-    </ChartCard>
+    <section className="animate-rise rounded-card border border-hairline bg-white lg:col-span-2" style={{ animationDelay: "40ms" }}>
+      <header className="flex items-center justify-between gap-3 px-5 pt-4 pb-3">
+        <h2 className="text-[15px] font-semibold tracking-[-0.02em]">How the last check ran</h2>
+        <Link href="/benchmark" className="text-[13px] font-medium text-blue">
+          Compare with testing
+        </Link>
+      </header>
+      <ol className="grid gap-px border-t border-hairline bg-hairline sm:grid-cols-2">
+        {steps.map((s) => (
+          <li key={s.n} className="bg-white px-5 py-4">
+            <p className="text-[12px] font-medium text-muted">
+              {s.n}. {s.title}
+            </p>
+            <p key={s.value} className="mt-1 animate-settle text-[24px] leading-none figure">
+              {s.value}
+            </p>
+            <p className="mt-1.5 text-[12.5px] text-muted">{s.sub}</p>
+          </li>
+        ))}
+      </ol>
+      <p className="border-t border-hairline px-5 py-3 text-[12.5px] text-muted">The AI reads the rules and explains the results. The engine does every rupiah of the maths.</p>
+    </section>
   );
 }
 
 function LeaksByChannel() {
-  const { status } = useCheck();
-  const count = (id: ChannelId) => (status === "clean" ? 0 : findings.filter((f) => f.channel === id).length);
-  const data = channels.map((c) => ({ channel: channelName(c.id), leaks: count(c.id) }));
+  const { run } = useCheck();
+  const count = (id: ChannelId) => run?.leaks.filter((l) => l.channel === id).length ?? 0;
+  const data = (["own_store", "shopee", "tiktok", "b2b"] as ChannelId[]).map((c) => ({ channel: channelName[c], leaks: count(c) }));
   const total = data.reduce((s, d) => s + d.leaks, 0);
 
   return (
@@ -88,12 +69,12 @@ function LeaksByChannel() {
       description="Confirmed leaks per channel, last check"
       takeaway={total ? `${total} leaks across ${data.filter((d) => d.leaks).length} channels` : "No leaks within the modelled rules"}
       takeawayTone={total ? "loss" : "safe"}
-      sub={total ? "TikTok Shop's leak comes from the 18 May fee change" : "412 of 412 edge-case carts agree"}
+      sub={total ? "TikTok Shop's leak comes from the 18 May fee change" : run ? `${formatCount(run.agreement.agree)} of ${formatCount(run.agreement.total)} edge-case carts agree` : ""}
       delay={60}
     >
       <ChartContainer config={leakConfig} className="h-[230px]">
         <BarChart data={data} layout="vertical" margin={{ left: 0, right: 28, top: 4 }}>
-          <XAxis type="number" hide domain={[0, 3]} />
+          <XAxis type="number" hide domain={[0, (max: number) => Math.max(2, max)]} />
           <YAxis type="category" dataKey="channel" {...axis} width={78} />
           <ChartTooltip cursor={{ fill: "var(--color-wash)" }} content={<ChartTooltipContent />} />
           <Bar dataKey="leaks" radius={6} barSize={22} background={{ fill: "var(--color-wash)", radius: 6 }} {...motion}>
@@ -112,10 +93,8 @@ const promptExamples = ["Voucher toko 15% maks Rp30rb, min belanja Rp50rb di Sho
 
 /** Where the seller's data comes from, in their words (no file formats). */
 const connections = [
-  { name: "Shopify", sub: "Your own store · 12 discounts", mark: "S", color: "#5e8e3e" },
-  { name: "Shopee", sub: "Star seller · 4 vouchers", mark: "S", color: "#ee4d2d" },
-  { name: "TikTok Shop", sub: "2 vouchers", mark: "T", color: "#14161c" },
-  { name: "Product costs", sub: "From your spreadsheet · 60 products", mark: "⊞", color: "#1f9d63" },
+  ...salesChannels.filter((c) => c.connected).map((c) => ({ name: c.name, sub: `${c.what} · ${c.imported}`, mark: c.mark, color: c.color })),
+  { name: "Product costs", sub: `From your spreadsheet · ${seller.products} products`, mark: "⊞", color: "#1f9d63" },
 ];
 
 function AttentionCard({ href, value, tone, title, sub, cta, delay }: { href: string; value: string; tone: "loss" | "safe" | "ink"; title: string; sub: string; cta: string; delay: number }) {
@@ -139,13 +118,23 @@ function AttentionCard({ href, value, tone, title, sub, cta, delay }: { href: st
 }
 
 export default function HomePage() {
-  const { status, runCheck } = useCheck();
+  const { status, run, model, runCheck } = useCheck();
   const router = useRouter();
   const running = status === "running";
   const clean = status === "clean";
   const [idea, setIdea] = useState("");
+  const hydrated = useHydrated();
+  const leaks = run?.leaks.length ?? 0;
+  const below = useMemo(() => {
+    const rows = safePriceTable(model, ["shopee"]).flatMap((r) => {
+      const p = r.prices.shopee;
+      return p && p.current_rp < p.safe_rp ? [{ name: r.name, gap: p.safe_rp - p.current_rp }] : [];
+    });
+    return rows.sort((a, b) => b.gap - a.gap);
+  }, [model]);
+  const tiktok = run?.leaks.find((l) => l.key === "tiktok:TT10");
 
-  async function run() {
+  async function recheck() {
     await runCheck();
     router.push("/findings");
   }
@@ -158,10 +147,10 @@ export default function HomePage() {
   return (
     <>
       <PageHeader
-        title="Good evening, Kopi Senja."
-        description="Last checked 2 minutes ago across your own store, Shopee, TikTok Shop and the café contract."
+        title={`Welcome back, ${seller.name}.`}
+        description={`Last checked at ${run && hydrated ? run.at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }) : "—"} across your own store, Shopee, TikTok Shop and the café contract.`}
         action={
-          <Button variant="secondary" icon={running ? LoaderCircle : RotateCw} onClick={run} disabled={running} className={cx(running && "[&>svg]:animate-spin")}>
+          <Button variant="secondary" icon={running ? LoaderCircle : RotateCw} onClick={recheck} disabled={running} className={cx(running && "[&>svg]:animate-spin")}>
             {running ? "Checking…" : "Check again"}
           </Button>
         }
@@ -214,19 +203,35 @@ export default function HomePage() {
       <div className="mb-6 grid gap-3 md:grid-cols-3">
         <AttentionCard
           href="/findings"
-          value={clean ? "0" : String(findings.length)}
+          value={String(leaks)}
           tone={clean ? "safe" : "loss"}
-          title={clean ? "No orders lose money" : "Orders that lose money"}
-          sub={clean ? "Every leak is closed within the modelled rules." : "Each one confirmed on a real checkout, with the exact cart."}
+          title={clean ? "No leaks within the modelled rules" : "Leaks that break your margin rule"}
+          sub={clean ? "Every cart was searched again after your fixes." : "Each one found by searching every cart and confirmed on the sandbox checkout."}
           cta={clean ? "See the evidence" : "See them"}
           delay={60}
         />
-        <AttentionCard href="/safe-prices" value="3" tone="ink" title="Prices below safe on Shopee" sub="Drip bag 5-pack is Rp4.000 too low under your current vouchers." cta="Fix prices" delay={100} />
-        <AttentionCard href="/changes" value="18 May" tone="ink" title="TikTok Shop raised its logistics cap" sub="Grinders now lose money with your TikTok voucher." cta="See what changed" delay={140} />
+        <AttentionCard
+          href="/safe-prices"
+          value={String(below.length)}
+          tone={below.length ? "loss" : "safe"}
+          title={below.length ? "Prices below safe on Shopee" : "Shopee prices are all safe"}
+          sub={below.length ? `${below[0].name} is ${formatRp(below[0].gap)} under its safe price with your current vouchers.` : "Every product keeps 10% under every allowed voucher."}
+          cta="See safe prices"
+          delay={100}
+        />
+        <AttentionCard
+          href="/changes"
+          value="18 May"
+          tone="ink"
+          title="TikTok Shop raised its logistics fee cap"
+          sub={tiktok ? "Under the new cap, the hand grinder with TT10 breaks your rule." : "No new leak from it with your current fixes."}
+          cta="See what changed"
+          delay={140}
+        />
       </div>
 
       <div className="mb-6 grid gap-4 lg:grid-cols-3">
-        <FeeChart />
+        <HowChecked />
         <LeaksByChannel />
       </div>
 

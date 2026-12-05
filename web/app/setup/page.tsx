@@ -7,6 +7,19 @@ import { useCheck } from "@/components/check-state";
 import { AiIcon } from "@/components/icons";
 import { Badge, Button, ButtonLink, cx, PageHeader, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui";
 import { costSheet, outsidePromoSample, salesChannels } from "@/lib/mock/workspace";
+import { catalog, promos } from "@/lib/engine/data";
+import { rules } from "@/lib/mock/rules";
+
+const fromBrief = rules.filter((r) => r.source.file === "promo_brief_desember.txt").length;
+
+/** A blank cost sheet with the columns MarginProof reads, plus one example row. */
+function downloadTemplate() {
+  const g = catalog[0];
+  const csv = ["nama_produk,SKU,harga_modal,berat_gr,kategori", `${g.name},${g.sku},${g.hpp_rp},${g.weight_g},${g.cls}`].join("\n");
+  const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+  Object.assign(document.createElement("a"), { href: url, download: "marginproof-cost-template.csv" }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 1_000);
+}
 
 function Step({ n, done, title, sub, children, delay }: { n: number; done: boolean; title: string; sub: string; children: React.ReactNode; delay: number }) {
   return (
@@ -105,7 +118,7 @@ export default function SetupPage() {
           </ul>
           <p className="mt-3 text-[13px] text-muted">
             Sell to cafés or resellers? Add a photo or PDF of the contract and the AI reads the rebate and discount terms.{" "}
-            <ButtonLink href="/translate" variant="ghost" className="-ml-2 inline-flex h-7 px-2 align-middle text-blue">
+            <ButtonLink href="/rules" variant="ghost" className="-ml-2 inline-flex h-7 px-2 align-middle text-blue">
               See the café contract
             </ButtonLink>
           </p>
@@ -163,16 +176,17 @@ export default function SetupPage() {
               </tbody>
             </table>
             <footer className="flex flex-wrap gap-1 border-t border-hairline px-2 py-2">
-              <Button variant="ghost">Replace file</Button>
-              <Button variant="ghost">Download a blank template</Button>
+              <Button variant="ghost" onClick={downloadTemplate}>
+                Download a blank template
+              </Button>
             </footer>
           </section>
         </Step>
 
         <Step n={3} done title="Your promos" sub="Promos in your shops were imported in step 1. For promos that live elsewhere, like a WhatsApp message or a brief, paste them and the AI turns each one into a checkable rule." delay={120}>
           <div className="mb-3 flex flex-wrap gap-2">
-            <Badge tone="safe">12 imported from your shops</Badge>
-            <Badge tone="info">6 read by AI from your brief</Badge>
+            <Badge tone="safe">{promos.length} imported from your shops</Badge>
+            <Badge tone="info">{fromBrief} read by AI from your brief</Badge>
           </div>
           <div className="rounded-card border border-hairline bg-white p-3 transition-[border-color,box-shadow] duration-160 ease-out focus-within:border-blue/50 focus-within:shadow-[0_0_0_3px_var(--color-blue-soft)]">
             <textarea
@@ -183,7 +197,7 @@ export default function SetupPage() {
               className="w-full resize-none bg-transparent px-1 text-[14px] leading-relaxed outline-none"
             />
             <div className="mt-2 flex justify-end">
-              <ButtonLink href="/translate" icon={AiIcon} className="h-9 px-3.5 text-[13.5px]">
+              <ButtonLink href="/rules" icon={AiIcon} className="h-9 px-3.5 text-[13.5px]">
                 Read with AI
               </ButtonLink>
             </div>

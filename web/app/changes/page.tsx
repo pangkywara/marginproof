@@ -1,15 +1,31 @@
 "use client";
 
-import { Fragment, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Cell, ReferenceLine, Tooltip as ChartTooltip, XAxis, YAxis } from "recharts";
 import { axis, WrapTick, chartColor, ChartContainer, ChartLegend, ChartTooltipContent, grid, motion, pctTick, type ChartConfig } from "@/components/chart";
 import { ArrowRight, LoaderCircle, ShieldCheck } from "lucide-react";
 import { Badge, Button, Card, cx, DemoPill, PageHeader, Pill } from "@/components/ui";
-import { announcementSample, changes, readAnnouncement } from "@/lib/mock/changes";
 import { AiIcon } from "@/components/icons";
-import { channelName } from "@/lib/mock/workspace";
+import { useCheck } from "@/components/check-state";
+import { channelName, type ChannelId, type Model } from "@/lib/engine/data";
+import { announcementSample, changeDefs, readAnnouncement, runChange, type ChangeResult } from "@/lib/engine/changes";
+import { leakCopy, orderPills } from "@/lib/engine/explain-leak";
+import { priceOrder } from "@/lib/engine/price";
 import { formatPct } from "@/lib/format";
-import type { ChannelId } from "@/lib/types";
+
+const changes = changeDefs;
+const results = new WeakMap<Model, Map<string, ChangeResult>>();
+function resultFor(model: Model, id: string) {
+  let byId = results.get(model);
+  if (!byId) results.set(model, (byId = new Map()));
+  let r = byId.get(id);
+  if (!r) byId.set(id, (r = runChange(model, changes.find((c) => c.id === id)!)));
+  return r;
+}
+const marginPct = (m: Model, order: Parameters<typeof priceOrder>[1]) => {
+  const p = priceOrder(m, order);
+  return (p.net_rp / p.revenue_rp) * 100;
+};
 
 const impactConfig = {
   before: { label: "Old rules", color: chartColor.neutral },
@@ -18,9 +34,18 @@ const impactConfig = {
 
 export default function ChangesPage() {
   const [selected, setSelected] = useState(changes[0].id);
-  const [checked, setChecked] = useState<string | null>(changes[0].id);
-  const [running, setRunning] = useState(false);
-  const change = changes.find((c) => c.id === checked);
+  const { model } = useCheck();
+  const [checked, setChecked] = useState<string>(changes[0].id);
+  const [done, setDone] = useState<{ model: Model; result: ChangeResult } | null>(null);
+  const result = done?.model === model && done.result.def.id === checked ? done.result : null;
+  const running = !result;
+  const change = result?.def;
+
+  // Each check runs the search twice (old rules, new rules); it starts after the frame paints.
+  useEffect(() => {
+    const t = setTimeout(() => setDone({ model, result: resultFor(model, checked) }), 60);
+    return () => clearTimeout(t);
+  }, [checked, model]);
   const [note, setNote] = useState(announcementSample);
   const [reading, setReading] = useState(false);
   const [found, setFound] = useState<ReturnType<typeof readAnnouncement> | null>(null);
@@ -35,11 +60,7 @@ export default function ChangesPage() {
       const id = r.changeId;
       if (!id) return; // nothing we track: the message says so, and the current result stays as it was
       setSelected(id);
-      setRunning(true);
-      setTimeout(() => {
-        setChecked(id);
-        setRunning(false);
-      }, 700);
+      setChecked(id);
     }, 900);
   }
 
@@ -61,13 +82,8 @@ export default function ChangesPage() {
     return out;
   })();
 
-  // Prototype: simulated diff run; replace with POST /workspaces/{id}/diff.
   function check() {
-    setRunning(true);
-    setTimeout(() => {
-      setChecked(selected);
-      setRunning(false);
-    }, 1100);
+    setChecked(selected);
   }
 
   return (
@@ -149,12 +165,12 @@ export default function ChangesPage() {
         </div>
 
         <Card title={change ? `Result · ${change.name}` : "Result"} actions={<DemoPill />} delay={80} className={cx("transition-opacity duration-300", running && "opacity-50")}>
-          {change && (
+          {change && result && (
             <div className="px-5 pb-6">
               <div className="flex flex-wrap gap-2">
-                {(Object.entries(change.counts) as [ChannelId, number][]).map(([ch, n]) => (
+                {result && (Object.entries(result.counts) as [ChannelId, number][]).map(([ch, n]) => (
                   <Badge key={ch} tone={n > 0 ? "loss" : "inactive"} icon={n > 0}>
-                    {channelName(ch)} · {n === 0 ? "0" : `${n} new leak${n > 1 ? "s" : ""}`}
+                    {channelName[ch]} · {n === 0 ? "no new leaks" : `${n} new leak${n > 1 ? "s" : ""}`}
                   </Badge>
                 ))}
               </div>
@@ -165,7 +181,7 @@ export default function ChangesPage() {
                   <ChartLegend config={impactConfig} />
                 </div>
                 <ChartContainer config={impactConfig} className="h-[220px]">
-                  <BarChart data={change.impact} margin={{ left: 0, right: 60, top: 8 }} barGap={4}>
+                  <BarChart data={result!.impact} margin={{ left: 0, right: 60, top: 8 }} barGap={4}>
                     <CartesianGrid {...grid} />
                     <XAxis dataKey="product" {...axis} interval={0} height={46} tick={<WrapTick />} />
                     <YAxis {...axis} width={44} domain={[-20, 20]} ticks={[-20, -10, 0, 10, 20]} tickFormatter={pctTick} />
@@ -174,43 +190,47 @@ export default function ChangesPage() {
                     <ChartTooltip cursor={{ fill: "var(--color-wash)" }} content={<ChartTooltipContent format={(v) => formatPct(v)} />} />
                     <Bar dataKey="before" fill="var(--color-before)" radius={5} barSize={22} {...motion} />
                     <Bar dataKey="after" radius={5} barSize={22} {...motion}>
-                      {change.impact.map((d) => (
+                      {result!.impact.map((d) => (
                         <Cell key={d.product} fill={d.after < 10 ? chartColor.loss : chartColor.primary} />
                       ))}
                     </Bar>
                   </BarChart>
                 </ChartContainer>
-                <p className="mt-2 text-[12.5px] text-muted">Red bars fall under your 10% rule after the change.</p>
+                <p className="mt-2 text-[12.5px] text-muted">Each product&apos;s lowest net margin on this channel, sold on its own under every allowed voucher. Red bars fall under your 10% rule after the change.</p>
               </div>
 
-              {change.newLeaks.length === 0 ? (
+              {result!.newLeaks.length === 0 ? (
                 <div className="mt-6 rounded-panel bg-safe-bg/60 p-8 text-center">
                   <ShieldCheck className="mx-auto text-safe" size={24} strokeWidth={1.5} />
                   <p className="mt-3 text-[19px] leading-snug display">This change creates no new leaks within the modelled rules.</p>
                 </div>
               ) : (
-                change.newLeaks.map((l) => (
-                  <div key={l.title} className="mt-5 rounded-panel border border-hairline p-5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Badge tone="inactive" icon={false}>
-                        {channelName(l.channel)}
-                      </Badge>
-                      <span className="text-[14px] font-medium">{l.title}</span>
+                result!.newLeaks.map((l) => {
+                  const before = marginPct(result!.def.before(model), l.worst.order);
+                  const after = marginPct(result!.def.after(model), l.worst.order);
+                  return (
+                    <div key={l.key} className="mt-5 rounded-panel border border-hairline p-5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge tone="inactive" icon={false}>
+                          {channelName[l.channel]}
+                        </Badge>
+                        <span className="text-[14px] font-medium">{leakCopy(l).title}</span>
+                      </div>
+                      <p className="mt-4 flex items-baseline gap-3">
+                        <span className="text-[16px] text-muted figure">{formatPct(before, "en", true)}</span>
+                        <ArrowRight size={14} className="text-faint" />
+                        <span className="text-[28px] leading-none text-loss figure">{formatPct(after)}</span>
+                        <span className="text-[13px] text-muted">net margin of its costliest order, before → after</span>
+                      </p>
+                      <div className="mt-4 flex flex-wrap gap-1.5">
+                        {orderPills(l.worst.order, model).map((c) => (
+                          <Pill key={c}>{c}</Pill>
+                        ))}
+                      </div>
+                      <p className="mt-4 text-[15px] text-body">{leakCopy(l).why.en}</p>
                     </div>
-                    <p className="mt-4 flex items-baseline gap-3">
-                      <span className="text-[16px] text-muted figure">{formatPct(l.beforePct, "en", true)}</span>
-                      <ArrowRight size={14} className="text-faint" />
-                      <span className="text-[28px] leading-none text-loss figure">{formatPct(l.afterPct)}</span>
-                      <span className="text-[13px] text-muted">net margin, before → after</span>
-                    </p>
-                    <div className="mt-4 flex flex-wrap gap-1.5">
-                      {l.cart.map((c) => (
-                        <Pill key={c}>{c}</Pill>
-                      ))}
-                    </div>
-                    <p className="mt-4 text-[15px] text-body">{l.reason}</p>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
           )}

@@ -6,9 +6,9 @@ import { useEffect, useRef, useState } from "react";
 import { HomeIcon, PromoCheckIcon, ConnectIcon, TranslateIcon, ChangesIcon, FindingsIcon, FixIcon, Mark, PanelIcon, RulesIcon, SafePriceIcon, SearchIcon, SwitcherIcon, type IconComponent } from "./icons";
 import { useCheck } from "./check-state";
 import { Button, cx, DemoPill, Kbd, toneDot, Tooltip } from "./ui";
-import { campaign, claimCopy, seller } from "@/lib/mock/workspace";
-import { findings } from "@/lib/mock/findings";
-import { formatRp } from "@/lib/format";
+import { seller } from "@/lib/mock/workspace";
+import { leakCopy } from "@/lib/engine/explain-leak";
+import { formatCount, formatRp } from "@/lib/format";
 
 type NavItem = { href: string; label: string; icon: IconComponent; count?: "leaks"; ai?: boolean };
 
@@ -21,6 +21,7 @@ const sections: { label?: string; items: NavItem[] }[] = [
       { href: "/check", label: "Check a promo", icon: PromoCheckIcon, ai: true },
       { href: "/findings", label: "Losing orders", icon: FindingsIcon, count: "leaks" },
       { href: "/changes", label: "Fee changes", icon: ChangesIcon },
+      { href: "/benchmark", label: "Benchmark", icon: RulesIcon },
     ],
   },
   {
@@ -34,8 +35,7 @@ const sections: { label?: string; items: NavItem[] }[] = [
     label: "Your shop",
     items: [
       { href: "/setup", label: "Connections", icon: ConnectIcon },
-      { href: "/translate", label: "Your promos", icon: TranslateIcon, ai: true },
-      { href: "/rules", label: "Rule details", icon: RulesIcon },
+      { href: "/rules", label: "Rules", icon: TranslateIcon, ai: true },
     ],
   },
 ];
@@ -77,11 +77,18 @@ function NavRow({ item, active, count, collapsed }: { item: NavItem; active: boo
 
 function Rail({ collapsed, onCollapse }: { collapsed: boolean; onCollapse: () => void }) {
   const path = usePathname();
-  const { status } = useCheck();
+  const { status, run } = useCheck();
   const [query, setQuery] = useState("");
   const search = useRef<HTMLInputElement>(null);
-  const c = claimCopy[status];
-  const leaks = status === "leaks" ? findings.length : 0;
+  const leaks = status === "leaks" ? (run?.leaks.length ?? 0) : 0;
+  // Exact claim wording: never "safe", "100%" or "guaranteed".
+  const c = {
+    idle: { line: "Not checked yet", sub: "Run a margin check to start.", tone: "inactive" as const },
+    running: { line: "Checking every cart…", sub: "4 channels", tone: "info" as const },
+    leaks: { line: "Leaks remain", sub: `${leaks} confirmed by checkout`, tone: "loss" as const },
+    clean: { line: "No leak within the modelled rules", sub: run ? `${formatCount(run.agreement.agree)} of ${formatCount(run.agreement.total)} edge-case carts agree` : "", tone: "safe" as const },
+  }[status];
+  const worst = run?.leaks.length ? run.leaks.reduce((a, b) => (b.worst.priced.net_rp < a.worst.priced.net_rp ? b : a)) : null;
 
   // ⌘K / Ctrl+K jumps to the rail search.
   useEffect(() => {
@@ -161,11 +168,11 @@ function Rail({ collapsed, onCollapse }: { collapsed: boolean; onCollapse: () =>
           </span>
         </div>
         <div className={cx("mt-2 rounded-panel border border-hairline bg-white p-3.5", fade)}>
-          <p className="micro">Campaign worst case</p>
-          <p key={status === "clean" ? "clean" : "open"} className={cx("mt-2 animate-settle text-[22px] leading-none figure", status === "clean" ? "text-ink" : "text-loss")}>
-            {formatRp(status === "clean" ? 0 : campaign.worst_rp)}
+          <p className="micro">Worst order</p>
+          <p key={worst?.key ?? "none"} className={cx("mt-2 animate-settle text-[22px] leading-none figure", worst && worst.worst.priced.net_rp < 0 ? "text-loss" : "text-ink")}>
+            {worst ? formatRp(worst.worst.priced.net_rp) : "None under rule"}
           </p>
-          <p className="mt-1.5 mb-2.5 text-[12px] text-muted">{campaign.label}</p>
+          <p className="mt-1.5 mb-2.5 truncate text-[12px] text-muted">{worst ? leakCopy(worst).title : "Every searched cart keeps your rule"}</p>
           <DemoPill />
         </div>
       </div>
