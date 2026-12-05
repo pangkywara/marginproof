@@ -2,17 +2,22 @@
 
 import { Fragment, useEffect, useRef, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Cell, ReferenceLine, Tooltip as ChartTooltip, XAxis, YAxis } from "recharts";
-import { Check, Copy, ShieldCheck, TrendingDown } from "lucide-react";
+import { Check, Copy, LoaderCircle, ShieldCheck, TrendingDown } from "lucide-react";
 import { axis, chartColor, ChartContainer, ChartTooltipContent, motion, pctTick, type ChartConfig } from "@/components/chart";
 import { Explanation } from "@/components/explanation";
 import { AiIcon } from "@/components/icons";
 import { Badge, Button, copy, cx, DemoPill, Input, PageHeader, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui";
 import { formatPct, formatRp } from "@/lib/format";
-import { channelLabel, checkPromo, classLabel, promoToText, suggestFixes, understandPromo, type Promo, type PromoChannel, type Understood } from "@/lib/promo";
+import { useCheck } from "@/components/check-state";
+import { channelLabel, classLabel, promoToText, understandPromo, type Promo, type PromoChannel, type Understood } from "@/lib/promo";
+import { checkUserPromo, envelopePart, knownLeaksFor, promoExposure, type Envelope, type EnvelopePart, type Exposure, type PromoCheck } from "@/lib/engine/promo-check";
+import type { Leak } from "@/lib/engine/search";
+import { leakCopy, orderPills, waterfallSentence } from "@/lib/engine/explain-leak";
+import { formatCount } from "@/lib/format";
 import { clearPendingPrompt, peekPendingPrompt } from "@/lib/prompt-store";
 
 const examples = [
-  "Voucher toko 15% maks Rp30rb, min belanja Rp50rb di Shopee",
+  "Voucher toko 15% maks Rp30rb, min belanja Rp50rb di Shopee, kuota 2.000",
   "Diskon 10% maks Rp25rb min belanja Rp150rb di TikTok Shop",
   "Flash sale 20% untuk semua produk di toko sendiri, min Rp100rb",
 ];
@@ -62,11 +67,9 @@ export default function CheckPage() {
   const [promo, setPromo] = useState<Promo>(read.promo);
   const [run, setRun] = useState(0);
   const [copied, setCopied] = useState(false);
-  const [saved, setSaved] = useState(false);
-  /** Every change to the promo goes through here, so "Saved"/"Copied" never carry over to a different promo. */
+  /** Every change to the promo goes through here, so "Copied" never carries over to a different promo. */
   const updatePromo = (next: Promo) => {
     setPromo(next);
-    setSaved(false);
     setCopied(false);
   };
   const timers = useRef<number[]>([]);
@@ -95,31 +98,60 @@ export default function CheckPage() {
     advance();
   }
 
-  const result = checkPromo(promo);
-  const fixes = suggestFixes(promo);
-  const worst = result.worst;
-  // Orders that don't get the voucher but are under the rule anyway: a pricing problem, not this promo's.
-  const underWithoutVoucher = result.results.filter((r) => !r.eligible && r.net_rp < r.target_rp);
-  const fees = worst?.steps.filter((s) => s.kind === "fee") ?? [];
-  // "the admin fee {Admin fee 8%}, the free-shipping programme {…} and the processing fee {…}"
-  const feeList = new Intl.ListFormat("en", { type: "conjunction" }).format(
-    fees.map((f) => `the ${f.label.replace(/\s[\d.]+%$/, "").toLowerCase()} {${f.label}}`),
-  );
-  const template = worst
-    ? `On ${worst.cart.label}, ${worst.discount_rp > 0 ? "your voucher takes {Your voucher}. Then " : "there is no voucher, yet "}${feeList} go to ${channelLabel[promo.channel]}, and the products cost {Product cost (HPP)}. The order ends at {net}.`
-    : "";
-  const chart = result.results.map((r) => ({
-    name: r.cart.label.replace(/ \(.*\)/, ""),
-    margin: Number(((r.net_rp / (r.cart.gross_rp - r.discount_rp)) * 100).toFixed(1)),
-    fill: !r.eligible ? chartColor.neutral : r.ok ? chartColor.primary : chartColor.loss,
+  // Every cart that can use the promo is checked on the engine; each bound of the safe range is a check of its own.
+  const { model, source } = useCheck();
+  const key = JSON.stringify(promo);
+  const [res, setRes] = useState<{ key: string; check: PromoCheck; exposure: Exposure; known: Leak[] } | null>(null);
+  const [env, setEnv] = useState<{ key: string; env: Partial<Envelope> } | null>(null);
+  useEffect(() => {
+    const t = setTimeout(() => {
+      const known = knownLeaksFor(model, promo.channel);
+      const check = checkUserPromo(model, promo, known);
+      setRes({ key, check, exposure: promoExposure(model, promo, check, source.orders, known), known });
+    }, 30);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- key is the promo
+  }, [key, model, source]);
+  const ready = res?.key === key;
+  const result = ready ? res.check : null;
+  const exposure = ready ? res.exposure : null;
+  // The safe range fills in one bound at a time, so the page stays responsive on the own store's larger cart space.
+  useEffect(() => {
+    if (!ready) return;
+    const parts: EnvelopePart[] = ["minSpend_rp", "exclude", "maxPct", "maxCap_rp"];
+    let alive = true;
+    const step = (i: number, acc: Partial<Envelope>) => {
+      if (!alive || i >= parts.length) return;
+      window.setTimeout(() => {
+        if (!alive) return;
+        const next = { ...acc, [parts[i]]: envelopePart(model, promo, parts[i], res.known) };
+        setEnv({ key, env: next });
+        step(i + 1, next);
+      }, 20);
+    };
+    step(0, {});
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- key is the promo
+  }, [ready, key, model]);
+  const envelope = env?.key === key ? env.env : {};
+  const safe = result?.failing === 0;
+  const worst = result?.worst ?? null;
+  const template = worst ? waterfallSentence(worst.priced.steps, promo.channel, 10, "en") : "";
+  const chart = (result?.byClass ?? []).map((c) => ({
+    name: classLabel[c.cls].replace(/^./, (x) => x.toUpperCase()),
+    margin: Number(c.worstPct.toFixed(1)),
+    fill: c.failing ? chartColor.loss : chartColor.primary,
   }));
   const shown = phase !== "idle";
+  const done = phase === "done" && !!result;
 
   return (
     <>
       <PageHeader
         title="Check a promo before you publish it."
-        description="Describe it the way you'd message your team. The AI works out the details, then MarginProof checks every kind of order it could create against your real product costs and marketplace fees."
+        description="Write it the way you would message your team. You get every order it could create checked against your product costs and marketplace fees, what it could cost across its quota, and the settings that keep your margin."
       />
 
       {/* Composer */}
@@ -187,21 +219,24 @@ export default function CheckPage() {
                 <Field label="Minimum spend (Rp)" htmlFor="promo-min">
                   <Input id="promo-min" type="number" min={0} step={1000} value={promo.minSpend_rp} onChange={(e) => updatePromo({ ...promo, minSpend_rp: Math.max(0, Number(e.target.value) || 0) })} className={numberCls} />
                 </Field>
+                <Field label="Quota (uses)" htmlFor="promo-quota">
+                  <Input id="promo-quota" type="number" min={0} step={100} value={promo.quota ?? ""} placeholder="1,000" onChange={(e) => updatePromo({ ...promo, quota: Number(e.target.value) > 0 ? Number(e.target.value) : null })} className={numberCls} />
+                </Field>
                 {promo.exclude.length > 0 && (
                   <Field label="Left out">
                     <span className="text-[13.5px] font-medium">{promo.exclude.map((c) => classLabel[c]).join(", ")}</span>
                   </Field>
                 )}
               </div>
-              <p className="mt-3 text-[12.5px] text-muted">Assumed: you pay for the voucher (a shop voucher). Change any value and the check re-runs instantly.</p>
+              <p className="mt-3 text-[12.5px] text-muted">A shop voucher you pay for. It stacks with product discounts and replaces your other shop vouchers. Change a value to check it again.</p>
             </div>
           </section>
 
           {/* Verdict */}
           <section className="animate-rise rounded-card border border-hairline bg-white" style={{ animationDelay: "80ms" }}>
-            {phase !== "done" ? (
+            {!done ? (
               <div className="px-5 py-10">
-                <p className="text-[15px] font-medium">{phase === "reading" ? "Reading your promo…" : `Checking ${result.results.length} kinds of orders on ${channelLabel[promo.channel]} fees…`}</p>
+                <p className="text-[15px] font-medium">{phase === "reading" ? "Reading your promo…" : `Checking every cart that can use it on ${channelLabel[promo.channel]}…`}</p>
                 <div className="mt-4 h-1 overflow-hidden rounded-full bg-wash">
                   <div
                     key={phase}
@@ -209,40 +244,56 @@ export default function CheckPage() {
                     style={{ "--fill-duration": `${phase === "reading" ? READ_MS : CHECK_MS}ms` } as React.CSSProperties}
                   />
                 </div>
-                <p className="mt-3 text-[12.5px] text-muted">The AI only reads the words. The margin maths is done by the solver.</p>
+                <p className="mt-3 text-[12.5px] text-muted">The AI reads the words. The engine does the maths.</p>
               </div>
             ) : (
               <div className="px-5 py-5">
-                <div key={`${result.safe}-${result.failing.length}`} className="animate-settle">
+                <div key={`${safe}-${result.failing}`} className="animate-settle">
                   <div className="flex items-center justify-between gap-2">
-                    <Badge tone={result.safe ? "safe" : "loss"}>{result.safe ? "Passes your 10% rule" : "Loses money"}</Badge>
+                    <Badge tone={safe ? "safe" : "loss"}>{safe ? "Passes your 10% rule" : "Breaks your 10% rule"}</Badge>
                     <DemoPill />
                   </div>
                   <p className="mt-3 text-[22px] display">
-                    {result.safe
+                    {safe
                       ? "Every order that gets this voucher keeps your 10% margin."
-                      : `${result.failing.length} of ${result.results.length} kinds of orders break your 10% rule.`}
+                      : `${formatCount(result.failing)} of ${formatCount(result.ordersWithVoucher)} orders that get this voucher break your 10% rule.`}
                   </p>
                   <p className="mt-1 text-[13.5px] text-muted">
-                    {result.safe
-                      ? `Checked on ${channelLabel[promo.channel]} fees with your product costs.`
-                      : `Worst: ${worst!.cart.label}, ending at ${formatRp(worst!.net_rp)}.`}
+                    {safe
+                      ? `${formatCount(result.ordersWithVoucher)} carts checked on ${channelLabel[promo.channel]} fees with your product costs.`
+                      : `The costliest order (${orderPills(worst!.order, model).join(", ")}) keeps ${formatRp(worst!.priced.net_rp)}.`}
                   </p>
-                  {underWithoutVoucher.length > 0 && (
+                  {result.alreadyUnder > 0 && (
                     <p className="mt-2 rounded-[8px] bg-review-bg px-3 py-2 text-[12.5px] text-review">
-                      Not caused by this promo: {underWithoutVoucher.length} kind{underWithoutVoucher.length > 1 ? "s" : ""} of order already{" "}
-                      {underWithoutVoucher.length > 1 ? "sit" : "sits"} under 10% without the voucher ({underWithoutVoucher.map((r) => r.cart.label).join("; ")}). Check those prices in Safe prices.
+                      {formatCount(result.alreadyUnder)} more orders fall under 10% because of a leak you already have ({result.knownLeaks.map((l) => leakCopy(l).title).join("; ")}). They are listed under Leaks, not counted here.
                     </p>
                   )}
                 </div>
 
+                {exposure && (
+                  <div className="mt-4 grid grid-cols-2 gap-px overflow-hidden rounded-panel border border-hairline bg-hairline">
+                    <div className="bg-white px-4 py-3">
+                      <p className="text-[12px] text-muted">Likely cost across {formatCount(exposure.quota)} uses</p>
+                      <p className={cx("mt-1 text-[20px] leading-none figure", exposure.expected_rp ? "text-loss" : "text-ink")}>{formatRp(exposure.expected_rp)}</p>
+                      <p className="mt-1.5 text-[12px] text-muted">
+                        {formatCount(exposure.failing)} of {formatCount(exposure.eligible)} eligible {channelLabel[promo.channel]} orders from the last 30 days fall short
+                      </p>
+                    </div>
+                    <div className="bg-white px-4 py-3">
+                      <p className="text-[12px] text-muted">Worst case across {formatCount(exposure.quota)} uses</p>
+                      <p className={cx("mt-1 text-[20px] leading-none figure", exposure.worst_rp ? "text-loss" : "text-ink")}>{formatRp(exposure.worst_rp)}</p>
+                      <p className="mt-1.5 text-[12px] text-muted">If every use were the costliest order</p>
+                    </div>
+                  </div>
+                )}
+
                 <div className="mt-4">
-                  <p className="mb-2 text-[12px] font-medium text-muted">Net margin per kind of order · dashed line is your 10% rule</p>
+                  <p className="mb-2 text-[12px] font-medium text-muted">Lowest net margin per product type, on orders that get the voucher · dashed line is your 10% rule</p>
                   <ChartContainer config={marginConfig} className="h-[230px]">
                     <BarChart data={chart} layout="vertical" margin={{ left: 0, right: 16, top: 0 }}>
                       <CartesianGrid horizontal={false} stroke="var(--color-hairline)" />
-                      <XAxis type="number" {...axis} domain={[-10, 40]} ticks={[-10, 0, 10, 20, 30, 40]} tickFormatter={pctTick} />
-                      <YAxis type="category" dataKey="name" {...axis} width={190} interval={0} />
+                      <XAxis type="number" {...axis} domain={[(min: number) => Math.min(-10, Math.floor(min / 10) * 10), 50]} tickFormatter={pctTick} />
+                      <YAxis type="category" dataKey="name" {...axis} width={120} interval={0} />
                       <ReferenceLine x={0} stroke="var(--color-hairline-strong)" />
                       <ReferenceLine x={10} stroke={chartColor.primary} strokeDasharray="4 4" />
                       <ChartTooltip cursor={{ fill: "var(--color-wash)" }} content={<ChartTooltipContent format={(v) => formatPct(v)} />} />
@@ -255,21 +306,17 @@ export default function CheckPage() {
                   </ChartContainer>
                   <p className="mt-1 flex flex-wrap gap-x-4 text-[12px] text-muted">
                     <span className="inline-flex items-center gap-1.5"><span className="size-2 rounded-[3px] bg-loss" />Breaks the rule</span>
-                    <span className="inline-flex items-center gap-1.5"><span className="size-2 rounded-[3px] bg-blue" />Fine</span>
-                    <span className="inline-flex items-center gap-1.5"><span className="size-2 rounded-[3px]" style={{ background: chartColor.neutral }} />Doesn&apos;t qualify for the promo</span>
+                    <span className="inline-flex items-center gap-1.5"><span className="size-2 rounded-[3px] bg-blue" />Keeps the rule</span>
                   </p>
                 </div>
 
-                {result.safe && JSON.stringify(promo) !== JSON.stringify(read.promo) && (
+                {safe && JSON.stringify(promo) !== JSON.stringify(read.promo) && (
                   <div className="mt-4 animate-settle rounded-panel border border-safe/25 bg-safe-bg/50 p-4">
-                    <p className="text-[12.5px] font-medium text-safe">Your promo, adjusted to pass your 10% rule</p>
+                    <p className="text-[12.5px] font-medium text-safe">Your promo, adjusted to keep your 10% margin</p>
                     <p className="mt-1 text-[15px] font-medium text-ink">{promoToText(promo)}</p>
                     <div className="mt-3 flex flex-wrap gap-2">
                       <Button variant="secondary" icon={copied ? Check : Copy} className="h-9 px-3 text-[13px]" onClick={() => copy(promoToText(promo), setCopied)}>
                         {copied ? "Copied" : "Copy for Seller Centre"}
-                      </Button>
-                      <Button icon={saved ? Check : undefined} className="h-9 px-3 text-[13px]" disabled={saved} onClick={() => setSaved(true)}>
-                        {saved ? "Saved to Your promos" : "Save to Your promos"}
                       </Button>
                     </div>
                   </div>
@@ -279,60 +326,78 @@ export default function CheckPage() {
                   <div className="mt-4 rounded-panel border border-hairline bg-wash/50 p-4">
                     <p className="mb-1.5 flex items-center gap-1.5 text-[12px] text-muted">
                       <AiIcon size={14} className="text-blue" />
-                      <span className="font-medium text-body">Why the worst order loses</span>· numbers from the solver
+                      <span className="font-medium text-body">Why the costliest order breaks the rule</span>· numbers from the engine
                     </p>
-                    <Explanation template={template} steps={worst.steps} targetPct={10} lang="en" className="text-[14.5px]" />
+                    <Explanation template={template} steps={worst.priced.steps} targetPct={10} lang="en" className="text-[14.5px]" />
                   </div>
                 )}
               </div>
             )}
           </section>
 
-          {/* Ways to make it pass */}
-          {phase === "done" && !result.safe && (
+          {/* The safe range */}
+          {done && (
             <section className="animate-rise lg:col-span-2" style={{ animationDelay: "120ms" }}>
               <p className="mb-2.5 text-[13.5px] font-medium">
-                Ways to make it pass <span className="font-normal text-muted">· each one re-checked on every kind of order</span>
+                {safe ? "How far this promo can go" : "Ways to make it pass"} <span className="font-normal text-muted">· each one checked on every cart, with the other settings as written</span>
               </p>
-              <div className="grid gap-3 md:grid-cols-3">
-                {fixes.map((f) => {
-                  const title =
-                    f.kind === "minSpend"
-                      ? `Raise the minimum spend to ${formatRp(f.value)}`
-                      : f.kind === "exclude"
-                        ? `Leave ${f.value.map((c) => classLabel[c]).join(" and ")} out`
-                        : f.value
-                          ? `Lower the discount to ${f.value}%`
-                          : "Lowering the discount won't fix it";
-                  const body =
-                    f.kind === "minSpend"
-                      ? `Small carts stop qualifying. Orders from ${formatRp(f.value)} still get the full ${promo.pct}%.`
-                      : f.kind === "exclude"
-                        ? "Everything else keeps the voucher, and those cheap items stop losing money."
-                        : f.value
-                          ? "Every kind of order keeps your 10% margin at this discount."
-                          : "Your cheapest carts lose money even at 5%: fees and product cost already use up the margin.";
-                  const usable = f.kind !== "pct" || f.value;
-                  return (
-                    <article key={f.kind} className={cx("flex flex-col rounded-card border bg-white p-4", usable ? "border-hairline" : "border-dashed border-hairline-strong bg-wash/40")}>
-                      <p className="flex items-center gap-1.5 text-[14.5px] font-semibold tracking-[-0.02em]">
-                        {usable ? <ShieldCheck size={16} className="shrink-0 text-safe" /> : <TrendingDown size={16} className="shrink-0 text-muted" />}
-                        {title}
-                      </p>
-                      <p className="mt-1.5 flex-1 text-[13.5px] text-muted">{body}</p>
-                      {usable && f.promo && (
-                        <Button variant="secondary" icon={Check} className="mt-3 h-9 self-start px-3 text-[13px]" onClick={() => updatePromo(f.promo!)}>
-                          Use this
-                        </Button>
-                      )}
-                    </article>
-                  );
-                })}
+              <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+                <RangeCard
+                  loading={!("minSpend_rp" in envelope)}
+                  ok={envelope.minSpend_rp != null}
+                  title={envelope.minSpend_rp == null ? "Minimum spend alone won't fix it" : envelope.minSpend_rp === promo.minSpend_rp ? `Minimum spend of ${formatRp(promo.minSpend_rp)} is the lowest that passes` : safe ? `Minimum spend can drop to ${formatRp(envelope.minSpend_rp)}` : `Raise the minimum spend to ${formatRp(envelope.minSpend_rp)}`}
+                  body={envelope.minSpend_rp == null ? "Some large carts break the rule too." : `Orders from ${formatRp(envelope.minSpend_rp)} get the full ${promo.pct}%.`}
+                  use={envelope.minSpend_rp != null && envelope.minSpend_rp !== promo.minSpend_rp ? () => updatePromo({ ...promo, minSpend_rp: envelope.minSpend_rp as number }) : undefined}
+                />
+                <RangeCard
+                  loading={!("exclude" in envelope)}
+                  ok={!!envelope.exclude?.length || safe}
+                  title={safe ? "Every product type can take it" : envelope.exclude?.length ? `Leave ${envelope.exclude.map((c) => classLabel[c]).join(" and ")} out` : "Leaving products out won't fix it"}
+                  body={safe ? "No product type needs to be left out." : envelope.exclude?.length ? "Everything else keeps the voucher." : "The losing carts span too many product types."}
+                  use={!safe && envelope.exclude?.length ? () => updatePromo({ ...promo, exclude: [...promo.exclude, ...envelope.exclude!] }) : undefined}
+                />
+                <RangeCard
+                  loading={!("maxPct" in envelope)}
+                  ok={envelope.maxPct != null}
+                  title={envelope.maxPct == null ? "Lowering the discount won't fix it" : envelope.maxPct === promo.pct ? `${promo.pct}% is the highest discount that passes` : safe ? `Discount can go up to ${envelope.maxPct}%` : `Lower the discount to ${envelope.maxPct}%`}
+                  body={envelope.maxPct == null ? "Fees and product cost already use up the margin on some carts." : "With the cap and minimum spend as written."}
+                  use={envelope.maxPct != null && envelope.maxPct !== promo.pct ? () => updatePromo({ ...promo, pct: envelope.maxPct as number }) : undefined}
+                />
+                <RangeCard
+                  loading={!("maxCap_rp" in envelope)}
+                  ok={envelope.maxCap_rp != null}
+                  title={envelope.maxCap_rp === "none" ? (promo.cap_rp ? "The cap can go" : "No cap needed") : envelope.maxCap_rp == null ? "A cap alone won't fix it" : envelope.maxCap_rp === promo.cap_rp ? `A cap of ${formatRp(promo.cap_rp)} is the highest that passes` : safe ? `Cap can rise to ${formatRp(envelope.maxCap_rp)}` : `Cap the discount at ${formatRp(envelope.maxCap_rp)}`}
+                  body={envelope.maxCap_rp === "none" ? "Every cart keeps the rule without a cap." : "With the discount and minimum spend as written."}
+                  use={envelope.maxCap_rp != null && envelope.maxCap_rp !== promo.cap_rp ? () => updatePromo({ ...promo, cap_rp: envelope.maxCap_rp === "none" ? null : (envelope.maxCap_rp as number) }) : undefined}
+                />
               </div>
             </section>
           )}
         </div>
       )}
     </>
+  );
+}
+
+function RangeCard({ loading, ok, title, body, use }: { loading: boolean; ok: boolean; title: string; body: string; use?: () => void }) {
+  if (loading)
+    return (
+      <article className="flex items-center gap-2 rounded-card border border-hairline bg-white p-4 text-[13.5px] text-muted">
+        <LoaderCircle size={15} className="animate-spin text-blue" /> Checking every cart…
+      </article>
+    );
+  return (
+    <article className={cx("flex animate-settle flex-col rounded-card border bg-white p-4", ok ? "border-hairline" : "border-dashed border-hairline-strong bg-wash/40")}>
+      <p className="flex items-start gap-1.5 text-[14.5px] font-semibold tracking-[-0.02em]">
+        {ok ? <ShieldCheck size={16} className="mt-0.5 shrink-0 text-safe" /> : <TrendingDown size={16} className="mt-0.5 shrink-0 text-muted" />}
+        {title}
+      </p>
+      <p className="mt-1.5 flex-1 text-[13.5px] text-muted">{body}</p>
+      {use && (
+        <Button variant="secondary" icon={Check} className="mt-3 h-9 self-start px-3 text-[13px]" onClick={use}>
+          Use this
+        </Button>
+      )}
+    </article>
   );
 }

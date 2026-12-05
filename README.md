@@ -8,7 +8,7 @@ The problem is global, and right now it is most visible in Southeast Asia. In In
 
 MarginProof turns all of these rules into one exact model and searches **every possible cart** for orders that break the seller's margin rule.
 
-**Status:** the web prototype is live in [`web/`](web/) with demo data; the solver and checkout backend come next.
+**Status:** the web prototype in [`web/`](web/) runs the full check in the browser on the demo seller: one typed model, an exhaustive cart search, an independent sandbox checkout, fixes, safe prices, what changed and a baseline comparison. The Python backend with CP-SAT is the path to large catalogues (see [Tech stack](#tech-stack)).
 
 ## Try the prototype
 
@@ -16,31 +16,35 @@ MarginProof turns all of these rules into one exact model and searches **every p
 cd web
 npm install
 npm run dev     # http://localhost:3000
-npm test        # margin maths, promo reading and explanation checks
+npm test        # engine, sandbox checkout, fixes, baselines, formatting and promo reading
 ```
 
 What to try, in order:
 
-1. **Home** → type a promo idea, or click an example, e.g. *"Voucher toko 15% maks Rp30rb, min belanja Rp50rb di Shopee"*.
-2. **Check a promo** → the AI highlights what it understood, the margin engine checks 7 kinds of carts against Shopee fees, and you get the losing order, why it loses, and fixes that are re-checked to pass your 10% rule (one click to apply).
-3. **Losing orders** → confirmed leaks with a price-and-fee waterfall. Hover a number in the AI explanation to light up its bar.
-4. **Fee changes** → paste a marketplace fee announcement; the AI turns it into a change and shows only the new leaks.
-5. **Fix studio** → pick fixes, keep the promos you want ("golden carts"), and re-check to reach *"No leak within the modelled rules"*.
-6. **Connections** and **Your promos** → setup without file formats: connect shops, drop any cost spreadsheet (the AI matches its columns), see every rule traced to its source.
+1. **Home** shows what the last 30 days of orders fell short of the margin rule (Rp596.878 on 25 of 1,708 orders), the leaks that cost the most, and what the latest TikTok Shop fee change costs each month.
+2. **Promo check**: type *"Voucher toko 15% maks Rp30rb, min belanja Rp50rb di Shopee, kuota 2.000"*. The AI highlights what it understood. The engine checks every cart that can use the voucher, prices it across its quota on the past order mix (likely Rp267.448, worst case Rp8.864.000), and finds how far each setting can go: up to 6% off, a minimum spend from Rp125.000, a cap up to Rp3.000, or sachets left out.
+3. **Fee changes**: paste a marketplace fee announcement, or pick a change. You see its monthly cost on your past orders, the orders it pushes under the rule, the new leaks, and the new safe prices.
+4. **Leaks** ranks the 5 leaks by what they cost in the last 30 days. Open one to see its smallest cart and its costliest order as a price-and-fee waterfall, replayed on the sandbox checkout. Hover a number in the explanation to light up its bar, and switch the explanation between English and Indonesian.
+5. **Past orders** prices every order on the current rules and traces each order under the rule to its leak. Upload your own CSV export or use the 30 demo days.
+6. **Fixes** proposes the smallest change per leak, with the steps to make it in Shopify, Shopee Seller Centre, TikTok Shop Seller Center or the café contract. It flags any fix that breaks a golden cart. *Apply and check again* searches every cart again and ends at *"No leak within the modelled rules"*.
+7. **Evidence** is the report of the last check: the claim, its bounds, the leaks before and after, the fixes, the golden carts and the rules outside the claim. Download it as Markdown or print it to PDF.
+8. **Safe prices**, **Connections**, **Rules** and **How it works** cover the lowest safe price per product, setup, every rule traced to its source words, and the check step by step next to a QA plan and random fuzzing.
 
-All numbers are integer rupiah. In the prototype, the AI reading is a keyword fallback and the solver runs are simulated; both are clearly marked in the code.
+All money is integer rupiah, floored at every step. The AI reading in the prototype is a keyword stand-in with the same output shape as the LLM call; it is marked in the code and in the UI.
 
 ## What it does
 
-| | Feature | Result |
-|---|---|---|
-| F1 | **Rules map** | Promos, marketplace fees, product costs (HPP) and contract text become one typed model. Each rule links back to its source text. |
-| F2 | **Leak search** | Finds every cart that breaks a margin rule (e.g. net margin ≥ 10%) and confirms it on an independent checkout. |
-| F3 | **Worst case and minimal exploit** | The largest loss per order, and the smallest losing cart, which is the one a bargain hunter finds first. |
-| F4 | **Safe minimum price** | The lowest safe list price per SKU per channel, under every allowed voucher combination. |
-| F5 | **What changed** | Apply a marketplace fee update or a promo edit, and see only the new leaks it creates. |
-| F6 | **Campaign worst case** | The maximum total loss of a campaign, given quotas and per-customer limits. |
-| F7 | **Fix studio** | The smallest rule change that closes every leak while keeping the promos you want, then re-checked. |
+| | Feature | Result | In the prototype |
+|---|---|---|---|
+| F1 | **Rules map** | Promos, marketplace fees, product costs (HPP) and contract text become one typed model. Each rule links back to its source text. | Rules |
+| F2 | **Leak search** | Finds every cart that breaks a margin rule (e.g. net margin ≥ 10%) and confirms it on an independent checkout. | Leaks |
+| F3 | **Worst case and minimal exploit** | The largest loss per order, and the smallest losing cart, which is the one a bargain hunter finds first. | Leaks |
+| F4 | **Rupiah at risk** | Past orders priced on the current rules, each order under the rule traced to its leak, so every leak has a rupiah figure. | Past orders, Home |
+| F5 | **Promo check before publishing** | A promo written in plain words, checked on every cart, priced across its quota, with the range each setting can take. | Promo check |
+| F6 | **What changed** | A marketplace fee update or a promo edit, priced on a month of orders, with the new leaks and new safe prices. | Fee changes |
+| F7 | **Safe minimum price** | The lowest safe list price per SKU per channel, under every allowed voucher combination. | Safe prices |
+| F8 | **Fix studio** | The smallest rule change that closes every leak while keeping the promos you want, with the steps for each platform, then checked again. | Fixes |
+| F9 | **Evidence report** | The claim, its bounds and its agreement count, ready to share. | Evidence |
 
 ## How it works
 
@@ -59,6 +63,8 @@ All numbers are integer rupiah. In the prototype, the AI reading is a keyword fa
    │ 8 Report         │  findings in Rp · safe prices · what changed · evidence
    └──────────────────┘
 ```
+
+In the prototype, steps 3–7 run in TypeScript in the browser: a bounded exhaustive search over every cart ([`web/lib/engine/`](web/lib/engine/)) and a separately written sandbox checkout that reads only the data ([`web/lib/oracle/`](web/lib/oracle/)). The backend swaps the search for CP-SAT so the same queries scale past a small catalogue.
 
 Two loops keep it honest. A checkout mismatch at step 5 goes back to step 2 for repair, and every fix at step 7 is re-checked until no leak remains.
 
@@ -81,11 +87,13 @@ Two loops keep it honest. A checkout mismatch at step 5 goes back to step 2 for 
 
 | Path | Contents |
 |---|---|
-| [`web/`](web/) | Web prototype: Next.js app, design tokens, UI kit, demo data and the promo checker |
+| [`web/`](web/) | Web prototype: Next.js app, design tokens and UI kit |
+| [`web/lib/engine/`](web/lib/engine/) | Demo model, pricing, exhaustive search, fixes, safe prices, what changed, promo check, baselines |
+| [`web/lib/oracle/`](web/lib/oracle/) | Independent sandbox checkout; imports only the data |
 | `backend/src/marginproof/` | *Next:* commerce model and platform library, CP-SAT solver, verification, AI, API |
 | `backend/src/oracle/` | *Next:* independent sandbox checkout and settlement |
 | `backend/baselines/` | *Next:* random fuzzing, property-based testing and LLM-only baselines |
-| `data/demo_kopi_senja/` | *Next:* demo seller dataset (the prototype's copy lives in `web/lib/mock/`) |
+| `data/demo_kopi_senja/` | *Next:* demo seller dataset for the backend (the prototype's lives in `web/lib/engine/data.ts`) |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Model, solver queries, oracle, API, data |
 | [`docs/PLATFORM-RULES.md`](docs/PLATFORM-RULES.md) | Versioned Shopify, Shopee and TikTok Shop rules |
 | [`docs/DEMO-DATASET.md`](docs/DEMO-DATASET.md) | "Kopi Senja": the demo seller and its 5 planted leaks |
@@ -98,4 +106,18 @@ The demo seller, Kopi Senja, is made up. The fee *structures* follow the changes
 
 ## Results
 
-Results against the baselines will be published here after the run.
+Measured in the prototype on the demo seller ([`docs/DEMO-DATASET.md`](docs/DEMO-DATASET.md)). The How it works screen runs the same comparison live.
+
+| Method | Carts tried | Leaks found | Furthest below the rule | Smallest cart | Shows none are left |
+|---|---|---|---|---|---|
+| QA test plan | 20 | 0 of 5 | — | no | no |
+| Random fuzzing (seed 7) | 10,000 | 5 of 5 | Rp303.800 (not known to be the worst) | no | no |
+| **MarginProof** | 51,172 | **5 of 5** | Rp303.800 (exact) | yes | yes, within the stated bounds |
+
+- The search covers every cart up to 4 units on the shops and marketplaces and 1–40 units for B2B, with every code combination, both customer tiers and all three shipping zones. It takes about 0.3 s in the browser.
+- Model and sandbox checkout agree on 17,876 of 17,876 edge-case carts (gross within ±12% of every threshold), within Rp1.
+- The recommended fixes close all 5 leaks and keep all 3 golden carts. A full check afterwards finds no leak, and none of the 1,708 past orders falls under the rule.
+- On 30 days of demo orders (1,708 orders, 6 Nov – 5 Dec 2026), 25 orders fell Rp596.878 short of the rule and Rp94.358 was lost outright. Free shipping to Papua and the B2B rep discount account for most of it. The SENJA20 leak has not appeared in past orders yet.
+- The TikTok Shop logistics cap change costs about Rp4.480.000 a month on these orders and pushes 3 of them under the rule. The Shopee programme fee change creates no leak.
+- On a catalogue this small, random fuzzing finds every leak too, and here it even hits the costliest order. What it cannot tell is that this order is the costliest there is, which cart is the smallest, or that nothing is left after a fix.
+- The one-prompt LLM baseline is not run in the prototype.

@@ -5,19 +5,19 @@ import type { WaterfallStep } from "@/lib/types";
 import { AiIcon } from "./icons";
 import { cx, Tooltip } from "./ui";
 
-/** "Explained by AI" header: the AI wrote the words; the numbers are the solver's. */
+/** "Explained by AI" header: the AI wrote the words; the numbers are the engine's. */
 export function AiByline({ className }: { className?: string }) {
   return (
     <p className={cx("flex items-center gap-1.5 text-[12px] text-muted", className)}>
       <AiIcon size={14} className="text-blue" />
       <span className="font-medium text-body">Explained by AI</span>
-      <span>· every number comes from the solver</span>
+      <span>· every number comes from the engine</span>
     </p>
   );
 }
 
 /**
- * The explanation sentence with each solver number as a chip.
+ * The explanation sentence with each engine number as a chip.
  * Hovering a chip reports its waterfall step (so the drawer can light that bar).
  */
 export function Explanation({
@@ -41,7 +41,7 @@ export function Explanation({
     <p key={lang} className={cx("animate-settle text-[15px] leading-[1.75] text-body", className)}>
       {parts.map((p, i) =>
         "token" in p ? (
-          <Tooltip key={i} content={p.step ? `From the solver: ${p.step}` : "From the solver"}>
+          <Tooltip key={i} content={p.step ? `From the engine: ${p.step}` : "From the engine"}>
           <span
             onMouseEnter={() => onHover?.(p.step ?? null)}
             onMouseLeave={() => onHover?.(null)}

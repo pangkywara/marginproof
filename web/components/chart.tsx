@@ -7,6 +7,7 @@
 import { createContext, useContext } from "react";
 import { ResponsiveContainer, type TooltipContentProps } from "recharts";
 import { cx } from "./ui";
+import { formatRpCompact } from "@/lib/format";
 
 export type ChartConfig = Record<string, { label: string; color: string }>;
 
@@ -28,6 +29,7 @@ export const axis = { tickLine: false, axisLine: false, tickMargin: 10, fontSize
 export const grid = { vertical: false, stroke: "var(--color-hairline)" } as const;
 /** Percent axis tick with a true minus sign: −5%. */
 export const pctTick = (v: number) => `${v < 0 ? "\u2212" : ""}${Math.abs(v)}%`;
+export const rpTick = (v: number) => formatRpCompact(v);
 export const motion = { animationDuration: 700, animationEasing: "ease-out" } as const;
 
 export function ChartContainer({ config, className, children }: { config: ChartConfig; className?: string; children: React.ReactElement }) {
