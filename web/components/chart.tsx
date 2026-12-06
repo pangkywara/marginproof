@@ -4,9 +4,10 @@
  * Chart primitives in the shadcn/ui pattern (ChartConfig → CSS variables, a container, a tooltip),
  * restyled to MarginProof's tokens. Charts themselves are plain Recharts v3 components.
  */
-import { createContext, useContext } from "react";
+import { createContext, useContext, useSyncExternalStore } from "react";
 import { ResponsiveContainer, type TooltipContentProps } from "recharts";
 import { cx } from "./ui";
+import { formatRpCompact } from "@/lib/format";
 
 export type ChartConfig = Record<string, { label: string; color: string }>;
 
@@ -28,7 +29,17 @@ export const axis = { tickLine: false, axisLine: false, tickMargin: 10, fontSize
 export const grid = { vertical: false, stroke: "var(--color-hairline)" } as const;
 /** Percent axis tick with a true minus sign: −5%. */
 export const pctTick = (v: number) => `${v < 0 ? "\u2212" : ""}${Math.abs(v)}%`;
+export const rpTick = (v: number) => formatRpCompact(v);
 export const motion = { animationDuration: 700, animationEasing: "ease-out" } as const;
+
+const narrowQuery = "(max-width: 639px)";
+const onNarrowChange = (cb: () => void) => {
+  const m = window.matchMedia(narrowQuery);
+  m.addEventListener("change", cb);
+  return () => m.removeEventListener("change", cb);
+};
+/** True on phone widths: charts give their category labels less room there. */
+export const useNarrow = () => useSyncExternalStore(onNarrowChange, () => window.matchMedia(narrowQuery).matches, () => false);
 
 export function ChartContainer({ config, className, children }: { config: ChartConfig; className?: string; children: React.ReactElement }) {
   const vars = Object.fromEntries(Object.entries(config).map(([k, v]) => [`--color-${k}`, v.color]));
@@ -96,10 +107,10 @@ export function ChartLegend({ config, keys }: { config: ChartConfig; keys?: stri
  * X-axis tick that wraps instead of colliding: splits on " · " first, otherwise balances words over two lines.
  * Use as <XAxis tick={<WrapTick />} interval={0} height={46} />.
  */
-export function WrapTick(props: { x?: number; y?: number; payload?: { value: string } }) {
-  const { x = 0, y = 0, payload } = props;
+export function WrapTick(props: { x?: number; y?: number; payload?: { value: string }; perWord?: boolean }) {
+  const { x = 0, y = 0, payload, perWord } = props;
   const text = String(payload?.value ?? "");
-  let lines = text.includes(" · ") ? text.split(" · ") : [text];
+  let lines = perWord ? text.split(/ · | /) : text.includes(" · ") ? text.split(" · ") : [text];
   if (lines.length === 1 && text.length > 8 && text.includes(" ")) {
     const words = text.split(" ");
     const mid = Math.ceil(words.length / 2);
