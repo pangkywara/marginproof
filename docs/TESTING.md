@@ -6,10 +6,11 @@
 |---|---|---|---|
 | Unit | pytest | `backend/tests/unit/` | Pipeline order, caps, rounding, who-pays, combinability, fee version switching |
 | Boundary | pytest | `backend/tests/test_boundaries.py` | The oracle never imports `marginproof`, and `marginproof` never imports the oracle |
-| Agreement | pytest + edge-case generator | `backend/tests/agreement/` | Model vs oracle on 200–1,000 edge-case carts; 100% expected |
+| Agreement | pytest + edge-case generator | `backend/tests/agreement/` | Model vs oracle on 200–1,000 edge-case carts; every cart expected to agree (N of N) |
 | Demo regression | pytest | `backend/tests/demo/` | Leaks 1–4 found by verify, leak 5 found by diff only, worst case within Rp1 of the answer key, golden carts kept after the fix |
 | Property | Hypothesis | `backend/tests/property/` | Invariants such as "a discount never makes gross negative" and "fee ≤ cap" |
 | Web | Next.js lint + type check | `web/` | Types generated from OpenAPI, so contract drift breaks the build |
+| Web engine | `npm test` (Node test runner) | `web/lib/**/*.test.ts` | The 4 leaks under today's fees and their smallest carts, the TikTok commission caps, every leak replayed on the sandbox checkout, N of N edge-case carts agreeing, the checkout importing only data, fixes closing every leak with golden carts kept, what changed, promo-check suggestions, baselines, explanation tokens, whole-rupiah money |
 
 ### Unit tests to write first
 
@@ -44,7 +45,7 @@ The carts the LLM-only baseline suggests are run through the oracle. Only carts 
 | False reports (leaks shown as confirmed that the oracle rejects) | 0 |
 | Worst-case loss vs the answer key | Within Rp1 |
 | Time per leak check per channel | < 10 s |
-| Model–oracle agreement on edge-case carts | 100% after repair, or every mismatch listed |
+| Model–oracle agreement on edge-case carts | N of N after repair, or every mismatch listed |
 | Fixes | All leaks closed and all 3 golden carts kept, re-checked |
 
 ## 4. Scoreboard format

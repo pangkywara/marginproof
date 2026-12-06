@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "node --test --no-warnings 'lib/**/*.test.ts'"
+    "test": "node --test --no-warnings \"lib/**/*.test.ts\""
   },
   "dependencies": {
     "class-variance-authority": "^0.7.1",

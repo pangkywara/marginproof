@@ -77,6 +77,32 @@ export const FixIcon: IconComponent = (p) => (
   </Icon>
 );
 
+/** Past orders: a stack of receipts, the top one with lines of items. */
+export const OrdersIcon: IconComponent = (p) => (
+  <Icon {...p}>
+    <rect x="4.5" y="2.75" width="11" height="12" rx="2" />
+    <path d="M7.5 6.5h5M7.5 9.5h3.5" />
+    <path d="M6 17.25h8" />
+  </Icon>
+);
+
+/** Evidence: a page with a check mark, the report that backs the claim. */
+export const EvidenceIcon: IconComponent = (p) => (
+  <Icon {...p}>
+    <path d="M11.25 2.75H6a2 2 0 0 0-2 2v10.5a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7.5Z" />
+    <path d="M11.25 2.75V6.5a1 1 0 0 0 1 1H16" />
+    <path d="m7.25 12 1.75 1.75 3.5-3.5" />
+  </Icon>
+);
+
+/** How it works: a circle with a small path through three points. */
+export const HowIcon: IconComponent = (p) => (
+  <Icon {...p}>
+    <circle cx="10" cy="10" r="7.25" />
+    <path d="M7 12.5 9 8.5l2 3 2-4" />
+  </Icon>
+);
+
 /** AI: a highlighter marker over a line. AI in MarginProof reads and marks text; it never decides. */
 export const AiIcon: IconComponent = (p) => (
   <Icon {...p}>
@@ -152,3 +178,19 @@ export function Mark({ size = 26 }: { size?: number }) {
     </svg>
   );
 }
+
+/** Agent run: a play mark inside a circle, with a short trail: the last check, step by step. */
+export const RunIcon: IconComponent = (p) => (
+  <Icon {...p}>
+    <circle cx="10" cy="10" r="7.25" />
+    <path d="M8.5 7.25v5.5l4.5-2.75Z" />
+  </Icon>
+);
+
+/** Inbox: a tray with a dip in its front edge. */
+export const InboxIcon: IconComponent = (p) => (
+  <Icon {...p}>
+    <path d="M3 11.25 5.25 4.5h9.5L17 11.25V15a1.75 1.75 0 0 1-1.75 1.75h-10.5A1.75 1.75 0 0 1 3 15Z" />
+    <path d="M3 11.25h4l1 2h4l1-2h4" />
+  </Icon>
+);

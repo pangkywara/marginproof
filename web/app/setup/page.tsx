@@ -7,6 +7,19 @@ import { useCheck } from "@/components/check-state";
 import { AiIcon } from "@/components/icons";
 import { Badge, Button, ButtonLink, cx, PageHeader, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui";
 import { costSheet, outsidePromoSample, salesChannels } from "@/lib/mock/workspace";
+import { catalog, promos } from "@/lib/engine/data";
+import { rules } from "@/lib/mock/rules";
+
+const fromBrief = rules.filter((r) => r.source.file === "promo_brief_desember.txt").length;
+
+/** A blank cost sheet with the columns MarginProof reads, plus one example row. */
+function downloadTemplate() {
+  const g = catalog[0];
+  const csv = ["nama_produk,SKU,harga_modal,berat_gr,kategori", `${g.name},${g.sku},${g.hpp_rp},${g.weight_g},${g.cls}`].join("\n");
+  const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+  Object.assign(document.createElement("a"), { href: url, download: "marginproof-cost-template.csv" }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 1_000);
+}
 
 function Step({ n, done, title, sub, children, delay }: { n: number; done: boolean; title: string; sub: string; children: React.ReactNode; delay: number }) {
   return (
@@ -52,7 +65,7 @@ export default function SetupPage() {
     <>
       <PageHeader
         title="Connect your shop."
-        description="Three steps, about five minutes. No exports and no file formats: connect where you sell, drop your cost spreadsheet, and MarginProof does the rest."
+        description="Three steps, about five minutes. Connect where you sell, add your cost spreadsheet, and run the check."
         action={
           <Button
             icon={status === "running" ? LoaderCircle : Play}
@@ -60,7 +73,7 @@ export default function SetupPage() {
             disabled={status === "running"}
             onClick={async () => {
               await runCheck();
-              router.push("/findings");
+              router.push("/audit");
             }}
           >
             {status === "running" ? "Checking…" : "Run margin check"}
@@ -69,7 +82,7 @@ export default function SetupPage() {
       />
 
       <ol className="max-w-[880px]">
-        <Step n={1} done={shops > 0} title="Connect where you sell" sub="We import your vouchers, discounts and fee tier. Nothing is changed in your shop." delay={0}>
+        <Step n={1} done={shops > 0} title="Connect where you sell" sub="We import your vouchers, discounts and fee tier. Nothing is changed in your shop. In this prototype the connection is simulated." delay={0}>
           <ul className="overflow-hidden rounded-card border border-hairline bg-white">
             {salesChannels.map((c) => {
               const on = connected[c.id];
@@ -105,13 +118,13 @@ export default function SetupPage() {
           </ul>
           <p className="mt-3 text-[13px] text-muted">
             Sell to cafés or resellers? Add a photo or PDF of the contract and the AI reads the rebate and discount terms.{" "}
-            <ButtonLink href="/translate" variant="ghost" className="-ml-2 inline-flex h-7 px-2 align-middle text-blue">
+            <ButtonLink href="/rules" variant="ghost" className="-ml-2 inline-flex h-7 px-2 align-middle text-blue">
               See the café contract
             </ButtonLink>
           </p>
         </Step>
 
-        <Step n={2} done={matched >= 3} title="Add your product costs (HPP)" sub="Drop the spreadsheet you already use, in any layout. The AI matches your columns; you just confirm." delay={60}>
+        <Step n={2} done={matched >= 3} title="Add your product costs (HPP)" sub="Use the spreadsheet you already keep, in any layout. The AI matches the columns and you confirm them." delay={60}>
           <section className="overflow-hidden rounded-card border border-hairline bg-white">
             <header className="flex flex-wrap items-center gap-3 border-b border-hairline px-4 py-3">
               <span className="grid size-9 place-items-center rounded-[10px] bg-safe-bg text-safe">
@@ -128,7 +141,8 @@ export default function SetupPage() {
                 </span>
               </span>
             </header>
-            <table className="w-full text-[13.5px]">
+            <div className="overflow-x-auto">
+            <table className="w-full min-w-[520px] text-[13.5px]">
               <thead>
                 <tr className="bg-wash text-left text-[12px] font-medium text-muted">
                   <th className="h-9 px-4 font-medium">Your column</th>
@@ -162,17 +176,19 @@ export default function SetupPage() {
                 ))}
               </tbody>
             </table>
+            </div>
             <footer className="flex flex-wrap gap-1 border-t border-hairline px-2 py-2">
-              <Button variant="ghost">Replace file</Button>
-              <Button variant="ghost">Download a blank template</Button>
+              <Button variant="ghost" onClick={downloadTemplate}>
+                Download a blank template
+              </Button>
             </footer>
           </section>
         </Step>
 
-        <Step n={3} done title="Your promos" sub="Promos in your shops were imported in step 1. For promos that live elsewhere, like a WhatsApp message or a brief, paste them and the AI turns each one into a checkable rule." delay={120}>
+        <Step n={3} done title="Your promos" sub="Promos set up in your shops come in with step 1. Paste the ones that live elsewhere, like a WhatsApp message or a brief, and each one becomes a rule." delay={120}>
           <div className="mb-3 flex flex-wrap gap-2">
-            <Badge tone="safe">12 imported from your shops</Badge>
-            <Badge tone="info">6 read by AI from your brief</Badge>
+            <Badge tone="safe">{promos.length} imported from your shops</Badge>
+            <Badge tone="info">{fromBrief} read by AI from your brief</Badge>
           </div>
           <div className="rounded-card border border-hairline bg-white p-3 transition-[border-color,box-shadow] duration-160 ease-out focus-within:border-blue/50 focus-within:shadow-[0_0_0_3px_var(--color-blue-soft)]">
             <textarea
@@ -183,7 +199,7 @@ export default function SetupPage() {
               className="w-full resize-none bg-transparent px-1 text-[14px] leading-relaxed outline-none"
             />
             <div className="mt-2 flex justify-end">
-              <ButtonLink href="/translate" icon={AiIcon} className="h-9 px-3.5 text-[13.5px]">
+              <ButtonLink href="/rules" icon={AiIcon} className="h-9 px-3.5 text-[13.5px]">
                 Read with AI
               </ButtonLink>
             </div>
@@ -192,7 +208,7 @@ export default function SetupPage() {
       </ol>
 
       <div className="mt-8 flex max-w-[880px] items-center justify-between gap-4 rounded-card border border-hairline bg-wash/60 px-5 py-4">
-        <p className="text-[13.5px] text-muted">That&apos;s everything. The check searches every order your promos can create.</p>
+        <p className="text-[13.5px] text-muted">That&apos;s everything. The check covers every order your promos can create, and prices your last 30 days of orders.</p>
         <ButtonLink href="/check" variant="secondary" icon={ArrowRight}>
           Or check a new promo first
         </ButtonLink>

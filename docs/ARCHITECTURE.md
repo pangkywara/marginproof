@@ -184,7 +184,8 @@ The AI only translates and explains. It never does arithmetic and never decides 
 | Repair | Source text + current element + model trace + oracle trace | Corrected element | Model and oracle agree on that cart **and** on every earlier cart. After 3 failures: Implementation drift |
 | Explain | Solver output (numbers) + language setting | One or two plain sentences | Template filled only with solver numbers. The LLM chooses the wording, never the values |
 
-- **Provider:** one interface (`translate`, `repair`, `explain`). The default is Claude.
+- **Provider:** one interface (`translate`, `repair`, `explain`). The provider is Gemini (Interactions API, JSON schema response format, `store: false`), switched on by `AI_PROVIDER=gemini` and `GEMINI_API_KEY` on the server; model and API revision are env vars. Off by default.
+- **In the web prototype:** `web/lib/ai/` reads promo text and fee announcements behind `POST /api/ai/{promo,announcement}`. Code checks every answer (schema, units: the rupiah or percent is in the quoted words, quote found, range), and code, not the model, matches an announcement to a fee version in the library. 429 and 5xx are retried with backoff (Retry-After honoured), each call has a 15 s timeout, and any failure or failed check falls back to the keyword reader with the reason shown on screen. Seller text is size-capped and never logged.
 - **Cache:** responses keyed by a hash of the input, so the demo runs offline.
 - **Fallback:** a keyword parser for the five demo rule types.
 - **Never sent to the LLM:** structured inputs (Shopify JSON, CSV). These are parsed by code.
@@ -231,5 +232,5 @@ The free-tier disk is temporary. The demo workspace is seeded from `data/demo_ko
 
 | Piece | Host | Notes |
 |---|---|---|
-| `backend/` (API + oracle mounted at `/oracle`) | Render | Seeds the demo on boot; `ANTHROPIC_API_KEY` is set as a secret |
+| `backend/` (API + oracle mounted at `/oracle`) | Render | Seeds the demo on boot; `GEMINI_API_KEY` is set as a secret |
 | `web/` | Vercel | `NEXT_PUBLIC_API_URL` points to Render |

@@ -2,7 +2,7 @@ import { formatPct, formatRp, marginOf } from "./format.ts";
 import type { WaterfallStep } from "./types.ts";
 
 /**
- * Explanations are written by the AI as templates. Every amount is a {token} filled from the solver:
+ * Explanations are written by the AI as templates. Every amount is a {token} filled from the engine:
  * {<step label>} = that waterfall step, {net} = net margin, {margin} = net margin %, {discountPct} = total discount %.
  * The AI never writes a number itself (ADR 0003).
  */
